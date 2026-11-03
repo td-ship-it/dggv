@@ -267,7 +267,24 @@
     .mgr-input, .mgr-select, .mgr-note-input { min-height: 0; padding: 6px; border: 1.5px solid var(--gray-200); border-radius: 6px; font-size: 13px; font-family: inherit; }
     .mgr-input { width: 70px; text-align: center; }
     .mgr-select { width: 70px; padding-right: 22px; background-position: right 6px center; }
-    .mgr-note-input { width: 150px; }
+    .mgr-note-input { width: 320px; min-height: 52px; max-height: 220px; resize: vertical; line-height: 1.45; padding: 8px 10px; white-space: pre-wrap; overflow-y: auto; box-sizing: border-box; }
+    .mgr-note-input:focus, .mgr-input:focus, .mgr-select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,.15); }
+    .mgr-note-input::placeholder { color: var(--gray-400); font-style: italic; }
+    .mgr-table th.th-note { min-width: 340px; }
+    .mgr-table th.has-tip { cursor: help; text-decoration: underline dotted rgba(255,255,255,.65); text-underline-offset: 3px; }
+    .mgr-table td.cell-note { min-width: 340px; }
+    .legend { margin: 0 0 12px; border: 1px solid var(--gray-200); border-radius: 10px; background: #fff; }
+    .legend > summary { cursor: pointer; padding: 10px 14px; font-size: 13px; font-weight: 700; color: var(--navy); list-style: none; display: flex; align-items: center; gap: 8px; }
+    .legend > summary::-webkit-details-marker { display: none; }
+    .legend > summary::after { content: '▾'; margin-left: auto; color: var(--gray-400); transition: transform .15s; }
+    .legend[open] > summary::after { transform: rotate(180deg); }
+    .legend-body { padding: 4px 14px 12px; max-height: 340px; overflow: auto; border-top: 1px solid var(--gray-100); }
+    .legend-type { margin: 12px 0 6px; font-size: 12.5px; font-weight: 700; color: var(--navy); }
+    .legend-row { display: flex; gap: 10px; padding: 6px 8px; border-radius: 6px; font-size: 12.5px; line-height: 1.5; white-space: normal; }
+    .legend-row:nth-child(odd) { background: var(--gray-50); }
+    .legend-row b { flex: none; min-width: 42px; color: var(--primary); }
+    .legend-row.flash { animation: lgflash 1.6s ease; }
+    @keyframes lgflash { 0%,60% { background: #fde68a; } 100% { background: transparent; } }
     .mgr-input.invalid { border-color: var(--danger); background: #fef2f2; }
     .violation-alert { display: none; background: #fef2f2; border: 2px solid var(--danger); border-radius: var(--radius-sm); padding: 18px; text-align: center; margin: 20px 0; }
     .violation-alert p { color: #b91c1c; font-weight: 700; margin-bottom: 8px; }
@@ -445,6 +462,7 @@
             💡 <b>Phiếu mới:</b> nhập <b>Thưởng công nhận</b> (0 đến mức cá nhân đề xuất; để trống = công nhận đúng mức đề xuất).
             Điểm TĐV và xếp loại tự tính lại theo quy định; Trưởng đơn vị vẫn sửa được nếu cần.
           </div>
+          <details class="legend" id="mgr-legend"><summary>📖 Chú giải tiêu chí (bấm để xem nội dung từng cột 1.1, 2.1.1, …)</summary><div class="legend-body" id="mgr-legend-body"></div></details>
           <div class="table-wrap">
             <table class="mgr-table">
               <thead id="mgr-thead"></thead>
@@ -634,7 +652,7 @@
 
     <footer>
       <p><b>PHIẾU TỰ ĐÁNH GIÁ HIỆU QUẢ CÔNG VIỆC TRỰC TUYẾN</b></p>
-      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.10.31b</span></p>
+      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.11.03</span></p>
     </footer>
   </div>
 </div>
@@ -692,11 +710,17 @@ const PAGE_LABELS = {
   'page-hr-detail':    { title:'Chi tiết đơn vị', sub:'Danh sách VC-NLĐ theo đơn vị' }
 };
 
-const APP_VERSION = '2026.10.31b';
-window.addEventListener('error', ev => showErrBanner(ev.message));
+const APP_VERSION = '2026.11.03';
+// Trình duyệt nội bộ của Zalo/Facebook/… chèn mã riêng vào trang và mã đó có thể báo lỗi (vd. "zaloJSV2" is not defined).
+// Đó không phải lỗi của ứng dụng nên không hiện banner.
+const FOREIGN_ERR = /zaloJSV|ZaloJS|WebViewJavascriptBridge|ReactNativeWebView|webkit\.messageHandlers|__gCrWeb|FBNavAll|^Script error\.?$/i;
+window.addEventListener('error', ev => {
+  if (ev.filename && ev.filename.indexOf(location.origin) !== 0 && !/^(about|blob|data):/.test(ev.filename)) return;   // mã từ nguồn khác
+  showErrBanner(ev.message);
+});
 window.addEventListener('unhandledrejection', ev => showErrBanner(ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason)));
 function showErrBanner(msg) {
-  if (!msg) return;
+  if (!msg || FOREIGN_ERR.test(String(msg))) return;
   let b = document.getElementById('err-banner');
   if (!b) {
     b = document.createElement('div');
@@ -2013,19 +2037,63 @@ const MGR_HEAD_V1 = `<tr>
   <th>Tổng</th><th>Xếp loại</th><th>Ghi chú A+</th>
   <th class="th-mgr">Điểm TĐV</th><th class="th-mgr">TĐV xếp loại</th><th class="th-mgr">Ghi chú</th>
   <th class="th-status">Trạng thái</th></tr>`;
-const MGR_HEAD_V2 = `<tr>
+/** Nội dung từng cột điểm (1.1, 2.1.1, II.1 …) lấy trực tiếp từ mẫu phiếu để luôn khớp với phiếu */
+function criteriaOf(type) {
+  const out = [];
+  (V2_FORMS[type] || []).forEach(p => p.groups.forEach(g => {
+    g.crits.forEach(c => {
+      if (c.score) out.push({ key: c.score.key, text: c.text || '' });
+      (c.subs || []).forEach(sb => out.push({ key: sb.score.key, text: (c.text ? c.text + ' — ' : '') + sb.text }));
+    });
+    if (g.score) out.push({ key: g.score.key, text: g.title + ' — ' + g.crits.map(c => (c.items || []).join(' ')).join(' ') });
+  }));
+  return out;
+}
+const CRIT_CACHE = {};
+function critText(type, key) {
+  if (!CRIT_CACHE[type]) { CRIT_CACHE[type] = {}; criteriaOf(type).forEach(c => { CRIT_CACHE[type][c.key] = c.text; }); }
+  return CRIT_CACHE[type][key] || '';
+}
+function critTip(key, types) {
+  const parts = (types || []).map(t => ({ t, x: critText(t, key) })).filter(o => o.x);
+  if (!parts.length) return '';
+  const same = parts.every(o => o.x === parts[0].x);
+  return same ? parts[0].x : parts.map(o => '[' + o.t + '] ' + o.x).join('\n');
+}
+function mgrHeadV2(types) {
+  const th = k => { const tip = critTip(k, types);
+    return `<th${tip ? ` class="has-tip" title="${esc(tip)}" onclick="openLegend('${k}')"` : ''}>${V2_LABEL[k]}</th>`; };
+  return `<tr>
   <th style="min-width:180px;">Họ và Tên</th>
   <th style="min-width:150px;">Đơn vị</th>
-  ${V2_KEYS.map(k => `<th>${V2_LABEL[k]}</th>`).join('')}
+  ${V2_KEYS.map(th).join('')}
   <th>Tổng KPI</th><th>Thưởng đề xuất</th><th>Mô tả cách làm hay</th><th>Tổng</th><th>Tự xếp loại</th>
   <th>Căn cứ vượt mức (A+)</th><th>Ghi chú xếp loại</th>
-  <th class="th-mgr">Thưởng công nhận</th><th class="th-mgr">Điểm TĐV</th><th class="th-mgr">TĐV xếp loại</th><th class="th-mgr">Ghi chú</th>
+  <th class="th-mgr">Thưởng công nhận</th><th class="th-mgr">Điểm TĐV</th><th class="th-mgr">TĐV xếp loại</th><th class="th-mgr th-note">Ghi chú của Trưởng đơn vị</th>
   <th class="th-status">Trạng thái</th></tr>`;
-
+}
+function renderLegend(types) {
+  const box = document.getElementById('mgr-legend'), body = document.getElementById('mgr-legend-body');
+  if (!types || !types.length) { box.classList.add('hidden'); body.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  body.innerHTML = types.map(t => `<div class="legend-type">${loaiTag({ loaiPhieu: t })} Phiếu ${esc(LOAI_LABEL[t])}</div>` +
+    criteriaOf(t).map(c => `<div class="legend-row" data-lgkey="${c.key}"><b>${V2_LABEL[c.key]}</b><span>${esc(c.text)}</span></div>`).join('')).join('');
+}
+/** Bấm vào tiêu đề cột: mở chú giải và nhảy tới đúng tiêu chí (dùng được trên điện thoại, nơi không có tooltip) */
+function openLegend(key) {
+  const box = document.getElementById('mgr-legend');
+  if (box.classList.contains('hidden')) return;
+  box.open = true;
+  const row = box.querySelector(`.legend-row[data-lgkey="${key}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'nearest' });
+  row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash');
+}
 async function loadManagerTable() {
   const tbody = document.getElementById('staff-table-body');
   const v2 = isV2Month(state.mgrMonth);
-  document.getElementById('mgr-thead').innerHTML = v2 ? MGR_HEAD_V2 : MGR_HEAD_V1;
+  document.getElementById('mgr-thead').innerHTML = v2 ? mgrHeadV2([]) : MGR_HEAD_V1;
+  if (!v2) renderLegend([]);
   document.getElementById('mgr-v2-hint').classList.toggle('hidden', !v2);
   const span = v2 ? 35 : 22;
   const n = nextSeq('mgrTable');
@@ -2034,23 +2102,30 @@ async function loadManagerTable() {
     const data = await getStaffData(state.mgrMonth);
     if (!isLatest('mgrTable', n)) return;
     updateNavBadge('page-mgr-eval', data.filter(r => !r.sepLoai).length);
+    if (v2) {   // tiêu đề cột kèm nội dung tiêu chí của các loại phiếu có trong bảng
+      const types = ['GV', 'HCHTPV'].filter(t => data.some(r => (r.loaiPhieu || 'HCHTPV') === t));
+      document.getElementById('mgr-thead').innerHTML = mgrHeadV2(types);
+      renderLegend(types);
+    }
     if (!data.length) {
       tbody.innerHTML = `<tr><td colspan="${span}" style="text-align:center;padding:24px;color:var(--gray-400);">${v2 ? 'Chưa có phiếu nào thuộc quyền chấm của Thầy/Cô trong tháng này.' : 'Chưa có VC-NLĐ nào nộp phiếu tháng này.'}</td></tr>`;
       return;
     }
     tbody.innerHTML = data.map(item => v2 ? mgrRowV2(item) : mgrRowV1(item)).join('');
+    tbody.querySelectorAll('.mgr-note-input').forEach(growNote);
   } catch (e) {
     if (isLatest('mgrTable', n))
       tbody.innerHTML = `<tr><td colspan="${span}" style="text-align:center;padding:24px;color:var(--danger);">⚠️ ${esc(e.message)}</td></tr>`;
   }
 }
 
+function growNote(el) { el.style.height = 'auto'; el.style.height = Math.min(220, Math.max(52, el.scrollHeight + 2)) + 'px'; }
 function mgrInputs(item) {
   const opt = g => `<option value="${g}"${item.sepLoai === g ? ' selected' : ''}>${g}</option>`;
   const done = !!item.sepLoai;
   return `<td><input type="text" inputmode="decimal" class="mgr-input" value="${cell(item.sepDiem)}" oninput="autoGrade(this)"></td>
     <td><select class="mgr-select"><option value="">--</option>${GRADES.map(opt).join('')}</select></td>
-    <td><input type="text" class="mgr-note-input" maxlength="1000" value="${esc(item.sepGhiChu)}"></td>
+    <td class="cell-note"><textarea class="mgr-note-input" rows="2" maxlength="1000" placeholder="Nhận xét của Trưởng đơn vị (tối đa 1000 ký tự)…" oninput="growNote(this)">${esc(item.sepGhiChu)}</textarea></td>
     <td>${done ? '<span class="status-done">✅ Đã đánh giá</span>' : '<span class="status-pending">⏳ Chờ đánh giá</span>'}</td>`;
 }
 
