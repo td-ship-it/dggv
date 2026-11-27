@@ -22,7 +22,7 @@
  * ============================================================
  */
 
-const API_VERSION   = "2026.10.31b";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
+const API_VERSION   = "2026.11.27";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
 const SHEET_NHANSU  = "DanhSachNhanSu";
 const SHEET_DANHGIA = "DuLieuDanhGia";
 const SHEET_LOGIN   = "LichSuDangNhap";
@@ -819,12 +819,22 @@ function saveDataV2_(form, user, month) {
     row[V2COL.LYDO]       = g.reasons.join("; ");
     row[V2COL.LOAIPHIEU]  = userLoai_(user);
 
+    let autoApproved = false;
+    try {
+      if (selfApproved_(gradingMap_(), user.msnv, user.donVi, userLoai_(user))) {
+        const av = autoApproveValues_(thuong, total, g.grade);
+        row[V2COL.SEPTHUONG] = av[0]; row[V2COL.SEPDIEM] = av[1]; row[V2COL.SEPLOAI] = av[2]; row[V2COL.SEPGHICHU] = av[3];
+        row[V2COL.NGUOICHAM] = user.msnv;
+        autoApproved = true;
+      }
+    } catch (err) { /* không đọc được DanhSachNhanSu: bỏ qua tự duyệt, phiếu vẫn được lưu bình thường */ }
+
     const newRow = sheet.getLastRow() + 1;
     ensureSize_(sheet, newRow, V2_TOTAL_COLS);
     sheet.getRange(newRow, V2COL.THANG + 1, 1, 2).setNumberFormat("@");
     sheet.getRange(newRow, 1, 1, V2_TOTAL_COLS).setValues([row]);
     SpreadsheetApp.flush();
-    return { score: total.toFixed(1), grade: g.grade, reasons: g.reasons, version: 2 };
+    return { score: total.toFixed(1), grade: g.grade, reasons: g.reasons, version: 2, autoApproved: autoApproved };
   });
 }
 
@@ -837,7 +847,18 @@ function saveDataV2_(form, user, month) {
 //   2. NguoiCham trống → Trưởng đơn vị (x) của đơn vị đó chấm (khi đang ở đúng vị trí của đơn vị đó), trừ chính chủ phiếu.
 //   3. Không có ai đủ điều kiện (vd. chủ phiếu là Trưởng đơn vị duy nhất) → HR chấm.
 //   Không ai chấm phiếu của chính mình.
+//
+// TỰ DUYỆT (Trưởng đơn vị tự đánh giá): điểm tự chấm được chuyển thẳng sang cột "Trưởng đơn vị chấm"
+// (Thưởng TĐV công nhận / Điểm TĐV / TĐV xếp loại), không ai phải chấm, khi:
+//   a) Phiếu GV của một người ở đơn vị A, đồng thời người đó có phiếu HCHTPV là Trưởng đơn vị (x) cũng ở đơn vị A
+//      (phiếu GV với vai trò Trưởng đơn vị ngay trong đơn vị mình), và NguoiCham của phiếu GV để trống; hoặc
+//   b) NguoiCham của phiếu chính là MSNV của chủ phiếu (người đó có TRUONG DON VI = x/hr) — gắn kèm DonViCham
+//      = đơn vị của mình thì phiếu hiện ở bảng chấm khi người đó đang ở vị trí đơn vị ấy.
+// Phiếu GV của Trưởng đơn vị A nhưng nằm ở đơn vị khác B (không phải Trưởng đơn vị B) vẫn do Trưởng đơn vị B chấm như thường.
+// Phiếu HCHTPV của người đó vẫn theo NguoiCham / DonViCham (cấp trên chấm) hoặc Trưởng đơn vị khác chấm.
 // ============================================================
+const TU_DUYET_GHICHU = "Tự động duyệt: Trưởng đơn vị tự đánh giá";
+
 function gradingMap_() {
   const data = getSheet_(SHEET_NHANSU).getDataRange().getValues();
   const h  = data[0].map(str_);
@@ -864,7 +885,35 @@ function gradingMap_() {
 function assignedGrader_(map, ownerId, donVi, loai) {
   const s = map.slots[ownerId + "|" + donVi + "|" + loai];
   const nc = s ? s.nguoiCham : "";
-  return (nc && nc !== ownerId && map.privileged[nc]) ? nc : "";
+  return (nc && map.privileged[nc]) ? nc : "";   // nc === ownerId nghĩa là tự duyệt (xem selfApproved_)
+}
+
+/** Phiếu (chủ phiếu, đơn vị, loại) có được TỰ DUYỆT không (xem quy tắc ở đầu mục) */
+function selfApproved_(map, ownerId, donVi, loai) {
+  const owner = normalizeId_(ownerId);
+  const nc = assignedGrader_(map, owner, donVi, loai);
+  if (nc) return nc === owner;
+  if (loai !== LOAI_GV) return false;
+  const h = map.slots[owner + "|" + donVi + "|" + LOAI_HCHTPV];
+  return !!(h && h.role === "x");
+}
+
+/**
+ * Phiếu tự duyệt của chính `grader` có hiện trong bảng chấm của vị trí đang chọn không:
+ * có DonViCham → khi đang ở đúng đơn vị đó; không có → khi đang ở đơn vị của phiếu.
+ */
+function selfVisible_(map, grader, msnv, donVi, loaiPhieu) {
+  const owner = normalizeId_(msnv);
+  if (!owner || owner !== normalizeId_(grader.msnv)) return false;
+  const loai = normLoai_(loaiPhieu);
+  if (!selfApproved_(map, owner, donVi, loai)) return false;
+  const dv = (map.slots[owner + "|" + donVi + "|" + loai] || {}).donViCham;
+  return str_(grader.donVi) === (dv || donVi);
+}
+
+/** Giá trị cột TĐV khi tự duyệt: [Thưởng công nhận, Điểm, Xếp loại, Ghi chú] = đúng điểm tự chấm */
+function autoApproveValues_(thuong, total, grade) {
+  return [thuong, total, grade, TU_DUYET_GHICHU];
 }
 
 /**
@@ -876,6 +925,7 @@ function canGrade_(map, grader, msnv, donVi, loaiPhieu) {
   const owner = normalizeId_(msnv), me = normalizeId_(grader.msnv);
   if (!owner || owner === me) return false;
   const loai = normLoai_(loaiPhieu);
+  if (selfApproved_(map, owner, donVi, loai)) return false;   // đã tự duyệt: không ai phải chấm
   const nc = assignedGrader_(map, owner, donVi, loai);
   if (nc) {
     if (nc !== me) return false;
@@ -975,6 +1025,32 @@ function updateManagerV2_(items, user, month) {
   });
 }
 
+/**
+ * CHẠY TAY khi cần: ghi cột "Trưởng đơn vị chấm" cho các phiếu TỰ DUYỆT đã nộp từ trước
+ * (hoặc sau khi vừa sửa DanhSachNhanSu). Không đụng tới phiếu đã có TĐV xếp loại.
+ */
+function capNhatTuDuyet() {
+  const res = withLock_(() => {
+    const sheet = getV2Sheet_(false);
+    if (!sheet || sheet.getLastRow() < 2) return { n: 0 };
+    ensureLoaiHeaderV2_(sheet);
+    const map = gradingMap_();
+    const vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, V2_TOTAL_COLS).getValues();
+    const writes = [], graders = [];
+    vals.forEach((r, i) => {
+      if (!str_(r[V2COL.MSNV]) || str_(r[V2COL.SEPLOAI]) !== "") return;
+      if (!selfApproved_(map, r[V2COL.MSNV], str_(r[V2COL.DONVI]), rowLoaiV2_(r))) return;
+      writes.push({ row: i + 2, values: autoApproveValues_(Number(r[V2COL.THUONG]) || 0, r[V2COL.TONGDIEM], str_(r[V2COL.XEPLOAI])) });
+      graders.push({ row: i + 2, values: [str_(r[V2COL.MSNV])] });
+    });
+    writeBlock_(sheet, writes, V2COL.SEPTHUONG + 1, 4);
+    writeBlock_(sheet, graders, V2COL.NGUOICHAM + 1, 1);
+    SpreadsheetApp.flush();
+    return { n: writes.length };
+  });
+  notify_("✅ Đã tự duyệt " + res.n + " phiếu của Trưởng đơn vị (điểm tự chấm → cột Trưởng đơn vị chấm).");
+}
+
 // ============================================================
 // 2. KIỂM TRA TRÙNG LẶP (theo MSNV của người đang đăng nhập)
 // ============================================================
@@ -1071,7 +1147,17 @@ function getStaffData_(args, user) {
   if (isV2Month_(month)) {
     const map = gradingMap_();
     return listV2_(month)
-      .filter(it => canGrade_(map, user, it.msnv, it.donVi, it.loaiPhieu))
+      .map(it => {
+        if (!selfVisible_(map, user, it.msnv, it.donVi, it.loaiPhieu)) return it;
+        // phiếu tự duyệt của chính mình: chỉ xem; nếu sheet chưa ghi cột TĐV thì hiển thị đúng điểm tự chấm
+        it.tuDuyet = true;
+        if (it.sepLoai === "" || it.sepLoai === undefined) {
+          const av = autoApproveValues_(it.thuong, it.tongDiem, it.xepLoai);
+          it.sepThuong = av[0]; it.sepDiem = av[1]; it.sepLoai = av[2]; it.sepGhiChu = av[3];
+        }
+        return it;
+      })
+      .filter(it => it.tuDuyet || canGrade_(map, user, it.msnv, it.donVi, it.loaiPhieu))
       .sort((a, b) => a.donVi.localeCompare(b.donVi, "vi") || a.hoTen.localeCompare(b.hoTen, "vi"));
   }
   if (user.role !== "manager") return [];   // phiếu cũ: chỉ Trưởng đơn vị chấm theo đơn vị như trước
@@ -1760,15 +1846,21 @@ function checkNguoiCham() {
   const map = gradingMap_();
   const names = {};
   for (let i = 1; i < data.length; i++) { const id = normalizeId_(data[i][iM]); if (id && !names[id]) names[id] = str_(data[i][iH]); }
-  const bad = [], noChief = [], set = [];
+  const bad = [], noChief = [], set = [], tuDuyet = [];
   for (let i = 1; i < data.length; i++) {
     const id = normalizeId_(data[i][iM]);
     if (!id) continue;
     const nc = normalizeId_(data[i][iG]);
+    if (!nc && iL >= 0 && normLoai_(data[i][iL]) === LOAI_GV && selfApproved_(map, id, str_(data[i][iD]), LOAI_GV))
+      tuDuyet.push("Dòng " + (i + 1) + ": " + str_(data[i][iH]) + " — " + str_(data[i][iD]) + " [GV] → tự duyệt (Trưởng đơn vị ngay trong đơn vị mình)");
     const who = "Dòng " + (i + 1) + ": " + str_(data[i][iH]) + " — " + str_(data[i][iD]);
     const role = iR >= 0 ? str_(data[i][iR]).toLowerCase() : "";
     if (nc) {
-      if (nc === id) bad.push(who + " — NguoiCham là chính mình");
+      if (nc === id) {
+        const dv = iV >= 0 ? str_(data[i][iV]) : "";
+        if (map.privileged[id]) tuDuyet.push(who + " → tự duyệt (hiện ở bảng chấm khi đang ở vị trí " + (dv || str_(data[i][iD])) + ")");
+        else bad.push(who + " — NguoiCham là chính mình nhưng người này không có dòng TRUONG DON VI = x/hr nên không tự duyệt được");
+      }
       else if (!names[nc]) bad.push(who + " — NguoiCham " + str_(data[i][iG]) + " không có trong danh sách");
       else if (!map.privileged[nc]) bad.push(who + " — " + names[nc] + " không có dòng TRUONG DON VI = x/hr nên không chấm được");
       else {
@@ -1785,6 +1877,7 @@ function checkNguoiCham() {
   }
   const out = [];
   out.push("✅ Đã chỉ định người chấm: " + set.length + " phiếu");
+  out.push(tuDuyet.length ? "🤖 " + tuDuyet.length + " phiếu TỰ DUYỆT (điểm tự chấm chuyển thẳng sang cột Trưởng đơn vị chấm):\n" + tuDuyet.slice(0, 40).join("\n") : "ℹ️ Chưa có phiếu nào ở dạng tự duyệt.");
   out.push(bad.length ? "⚠️ " + bad.length + " dòng NguoiCham không hợp lệ (bị bỏ qua, phiếu quay về quy tắc mặc định):\n" + bad.slice(0, 30).join("\n") : "✅ Không có NguoiCham sai.");
   out.push(noChief.length ? "ℹ️ " + noChief.length + " vị trí Trưởng đơn vị chưa có NguoiCham:\n" + noChief.slice(0, 30).join("\n") : "✅ Mọi vị trí Trưởng đơn vị đã có NguoiCham.");
   notify_(out.join("\n\n"));
