@@ -264,6 +264,32 @@
     .status-pending { display:inline-flex; align-items:center; gap:4px; background:#fffbeb; color:#92400e; font-size:11px; font-weight:700; padding:4px 10px; border-radius:50px; white-space:nowrap; }
     .row-done td { background: #f0fdf4 !important; }
     .row-done td:first-child { background: #dcfce7 !important; }
+    .staff-toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }
+    .staff-toolbar .grow { flex:1 1 240px; min-width:200px; }
+    .staff-toolbar select { width:auto; min-width:180px; }
+    .btn-sm { display:inline-block; width:auto; padding:8px 14px; min-height:36px; font-size:13px; }
+    .btn-xs { display:inline-block; width:auto; padding:4px 9px; min-height:28px; font-size:12px; border-radius:6px; margin:0 2px; }
+    .btn-xs + .btn-xs { margin-top:0; }
+    .staff-tbl th, .staff-tbl td { padding:8px 8px; font-size:12.5px; text-align:left; vertical-align:middle; white-space:nowrap; }
+    .staff-tbl td.wrap { white-space:normal; min-width:110px; }
+    .staff-tbl td.mail { white-space:normal; word-break:break-all; min-width:130px; max-width:200px; }
+    .staff-tbl th:last-child, .staff-tbl td:last-child { position:sticky; right:0; background:#fff; box-shadow:-8px 0 8px -8px rgba(15,37,87,.18); text-align:right; }
+    .staff-tbl thead th:last-child { background:var(--gray-50, #f8fafc); }
+    .staff-tbl tr.is-locked td:last-child { background:#f1f5f9 !important; }
+    .staff-tbl tr.is-locked td { background:#f1f5f9 !important; color:var(--gray-400); }
+    .staff-tbl .msnv { font-family:ui-monospace,Menlo,Consolas,monospace; font-weight:700; letter-spacing:.2px; }
+    .role-tag { display:inline-block; padding:2px 9px; border-radius:50px; font-size:11px; font-weight:700; }
+    .role-tag.x  { background:#fef3c7; color:#92400e; }
+    .role-tag.hr { background:#fce7f3; color:#9d174d; }
+    .role-tag.nv { background:#f1f5f9; color:#475569; }
+    .lock-tag { display:inline-block; padding:2px 9px; border-radius:50px; font-size:11px; font-weight:700; background:#fee2e2; color:#991b1b; }
+    .ok-tag   { display:inline-block; padding:2px 9px; border-radius:50px; font-size:11px; font-weight:700; background:#dcfce7; color:#166534; }
+    .staff-form { display:grid; grid-template-columns:1fr 1fr; gap:12px 14px; }
+    .staff-form .full { grid-column:1 / -1; }
+    .staff-form label { display:block; font-size:12.5px; font-weight:600; color:var(--gray-600); margin-bottom:5px; }
+    .staff-form .hint { font-size:11.5px; color:var(--gray-400); margin-top:4px; font-weight:400; }
+    .staff-form input[readonly] { background:var(--gray-100, #f1f5f9); color:var(--gray-600); }
+    @media (max-width:600px) { .staff-form { grid-template-columns:1fr; } }
     .status-auto { display:inline-flex; align-items:center; gap:4px; background:#e0f2fe; color:#075985; font-size:11px; font-weight:700; padding:4px 10px; border-radius:50px; white-space:nowrap; }
     .row-auto td { background: #f0f9ff !important; }
     .row-auto td:first-child { background: #e0f2fe !important; }
@@ -503,6 +529,33 @@
         </div>
       </div>
 
+      <!-- HR: quản lý nhân sự -->
+      <div id="page-hr-staff" class="page">
+        <div class="card">
+          <div class="info-box" id="staff-unit-line" style="margin-bottom:14px;"></div>
+          <div class="staff-toolbar">
+            <input type="text" id="staff-search" class="grow" placeholder="🔍 Tìm theo mã số, họ tên, email, chức danh…" autocomplete="off" oninput="renderStaffAdmin()">
+            <select id="staff-unit-filter" class="hidden" onchange="renderStaffAdmin()" aria-label="Lọc theo đơn vị"></select>
+            <select id="staff-filter" onchange="renderStaffAdmin()" aria-label="Lọc">
+              <option value="">Tất cả</option>
+              <option value="x">Trưởng đơn vị</option>
+              <option value="GV">Phiếu GV</option>
+              <option value="HCHTPV">Phiếu HCHTPV</option>
+              <option value="lock">Đã khóa</option>
+            </select>
+            <button class="btn btn-primary btn-sm" onclick="openStaffForm()">➕ Thêm nhân sự</button>
+          </div>
+          <div id="staff-status" class="status-msg"></div>
+          <div class="table-wrap">
+            <table class="staff-tbl">
+              <thead><tr><th>STT</th><th>Mã số</th><th>Họ và tên</th><th>Chức danh</th><th>Vai trò</th><th>Loại phiếu</th><th>Email</th><th>Người chấm</th><th>Thao tác</th></tr></thead>
+              <tbody id="staff-admin-body"><tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">Đang tải…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="muted-sm" id="staff-count" style="margin-top:8px;"></div>
+        </div>
+      </div>
+
       <!-- HR: chi tiết đơn vị -->
       <div id="page-hr-detail" class="page">
         <div id="hr-detail-content"><div class="empty-state">👆 Chọn tháng ở Dashboard trước</div></div>
@@ -656,7 +709,7 @@
 
     <footer>
       <p><b>PHIẾU TỰ ĐÁNH GIÁ HIỆU QUẢ CÔNG VIỆC TRỰC TUYẾN</b></p>
-      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.11.27</span></p>
+      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.11.28b</span></p>
     </footer>
   </div>
 </div>
@@ -696,6 +749,7 @@ const NAV = {
     { section:'Tổ chức cán bộ' },
     { id:'page-hr-dashboard', icon:'📊', label:'Dashboard' },
     { id:'page-hr-detail',    icon:'📋', label:'Chi tiết đơn vị' },
+    { id:'page-hr-staff',     icon:'🧑‍💼', label:'Quản lý nhân sự' },
     { id:'page-mgr-eval',     icon:'👥', label:'Chấm phiếu được giao' },
     { section:'Cá nhân' },
     { id:'page-home',         icon:'📝', label:'Tự đánh giá' },
@@ -711,10 +765,11 @@ const PAGE_LABELS = {
   'page-mgr-table':    { title:'Bảng chấm điểm', sub:'Nhập điểm và xếp loại' },
   'page-mgr-stats':    { title:'Thống kê', sub:'Kết quả theo tháng' },
   'page-hr-dashboard': { title:'Dashboard', sub:'Toàn bộ kết quả' },
+  'page-hr-staff':     { title:'Quản lý nhân sự', sub:'Thêm, sửa, khóa, xóa nhân sự của đơn vị' },
   'page-hr-detail':    { title:'Chi tiết đơn vị', sub:'Danh sách VC-NLĐ theo đơn vị' }
 };
 
-const APP_VERSION = '2026.11.27';
+const APP_VERSION = '2026.11.28b';
 // Trình duyệt nội bộ của Zalo/Facebook/… chèn mã riêng vào trang và mã đó có thể báo lỗi (vd. "zaloJSV2" is not defined).
 // Đó không phải lỗi của ứng dụng nên không hiện banner.
 const FOREIGN_ERR = /zaloJSV|ZaloJS|WebViewJavascriptBridge|ReactNativeWebView|webkit\.messageHandlers|__gCrWeb|FBNavAll|^Script error\.?$/i;
@@ -773,7 +828,7 @@ function showError(err) { if (!err || !err.handled) alert('⚠️ ' + (err && er
 // ------------------------------------------------------------
 // Kiểm tra dữ liệu máy chủ trả về + phiên bản Apps Script
 // ------------------------------------------------------------
-const API_REQUIRED = '2026.11.27';       // Code.gs phải có API_VERSION ≥ số này
+const API_REQUIRED = '2026.11.28b';       // Code.gs phải có API_VERSION ≥ số này
 const isUser = u => !!u && typeof u === 'object' && typeof u.hoTen === 'string' && typeof u.role === 'string';
 const SHAPE = {
   login:      d => !!d && (d.multiUnit ? Array.isArray(d.donViList) : d.otpRequired ? !!d.otpId : (!!d.token && isUser(d.user))),
@@ -1001,6 +1056,7 @@ function showPage(pageId) {
   document.getElementById('topbar-title').textContent = l.title;
   document.getElementById('topbar-subtitle').textContent = l.sub;
   if (pageId === 'page-success') loadHistory();
+  if (pageId === 'page-hr-staff') loadStaffAdmin();
 }
 
 function showFormPage(formId) {
@@ -2241,6 +2297,182 @@ async function saveAllEvaluations() {
     loadManagerTable();
   } catch (e) { showError(e); }
   finally { setBusy(btn, false); }
+}
+
+// ============================================================
+// QUẢN LÝ NHÂN SỰ (HR)
+// ============================================================
+const staffAdmin = { rows: [], donVi: '', donViLon: '', donViOptions: [], donViLonOptions: [], lonByUnit: {}, self: '' };
+
+async function loadStaffAdmin() {
+  const st = document.getElementById('staff-status');
+  const body = document.getElementById('staff-admin-body');
+  body.innerHTML = '<tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">⏳ Đang tải…</td></tr>';
+  st.className = 'status-msg'; st.textContent = '';
+  try {
+    const res = await api('listStaffAdmin', {});
+    Object.assign(staffAdmin, { rows: res.rows || [], donVi: res.donVi || '', donViLon: res.donViLon || '', self: res.self || '',
+      donViOptions: res.donViOptions || [res.donVi], donViLonOptions: res.donViLonOptions || [], lonByUnit: res.lonByUnit || {} });
+    const multi = staffAdmin.donViOptions.length > 1;
+    document.getElementById('staff-unit-line').innerHTML = multi
+      ? `Đơn vị: <b>${esc(staffAdmin.donVi)}</b> — Thầy/Cô quản lý được <b>${staffAdmin.donViOptions.length} đơn vị</b> cùng đơn vị lớn. Mã số được lưu dạng văn bản nên <b>giữ nguyên số 0 ở đầu</b>.`
+      : `Đơn vị: <b>${esc(staffAdmin.donVi)}</b> — Thầy/Cô quản lý nhân sự của đơn vị này. Mã số được lưu dạng văn bản nên <b>giữ nguyên số 0 ở đầu</b>.`;
+    const uf = document.getElementById('staff-unit-filter'), keep = uf.value;
+    uf.innerHTML = '<option value="">Tất cả đơn vị</option>' + staffAdmin.donViOptions.map(u => `<option value="${esc(u)}">${esc(u)}</option>`).join('');
+    uf.value = staffAdmin.donViOptions.indexOf(keep) >= 0 ? keep : '';
+    uf.classList.toggle('hidden', !multi);
+    renderStaffAdmin();
+  } catch (e) {
+    body.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--danger);">⚠️ ${esc(e.message)}</td></tr>`;
+  }
+}
+
+function staffRoleTag(r) {
+  return r.vaiTro === 'hr' ? '<span class="role-tag hr">Tổ chức cán bộ</span>'
+       : r.vaiTro === 'x' ? '<span class="role-tag x">Trưởng đơn vị</span>' : '<span class="role-tag nv">Nhân viên</span>';
+}
+function norm(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\u0111/g, 'd').replace(/\u0110/g, 'D').toLowerCase(); }
+
+function renderStaffAdmin() {
+  const q = norm(document.getElementById('staff-search').value.trim());
+  const f = document.getElementById('staff-filter').value;
+  const fu = document.getElementById('staff-unit-filter').value;
+  const rows = staffAdmin.rows.filter(r => {
+    if (fu && r.donVi !== fu) return false;
+    if (f === 'x' && r.vaiTro !== 'x') return false;
+    if (f === 'GV' && r.loaiPhieu !== 'GV') return false;
+    if (f === 'HCHTPV' && r.loaiPhieu !== 'HCHTPV') return false;
+    if (f === 'lock' && !r.khoa) return false;
+    return !q || norm([r.msnv, r.hoTen, r.email, r.chucDanh].join(' ')).indexOf(q) >= 0;
+  });
+  const body = document.getElementById('staff-admin-body');
+  body.innerHTML = rows.length ? rows.map((r, i) => {
+    const k = staffAdmin.rows.indexOf(r);
+    const protectedRow = r.vaiTro === 'hr';
+    const mine = String(r.msnv).replace(/^0+/, '').toUpperCase() === String(staffAdmin.self).replace(/^0+/, '').toUpperCase();
+    const acts = `<button class="btn btn-gray btn-xs" onclick="openStaffForm(${k})" title="Sửa">✏️ Sửa</button>` +
+      (protectedRow || mine ? '' :
+        `<button class="btn btn-gray btn-xs" onclick="toggleStaffLock(${k})">${r.khoa ? '🔓 Mở khóa' : '🔒 Khóa'}</button>` +
+        `<button class="btn btn-danger btn-xs" onclick="deleteStaff(${k})" title="Xóa">🗑</button>`);
+    return `<tr class="${r.khoa ? 'is-locked' : ''}">
+      <td>${i + 1}</td><td class="msnv">${esc(r.msnv)}</td><td class="wrap"><b>${esc(r.hoTen)}</b>${staffAdmin.donViOptions.length > 1 ? `<div class="muted-sm">${esc(r.donVi)}</div>` : ''}${r.khoa ? '<div><span class="lock-tag">🔒 Đã khóa</span></div>' : ''}</td>
+      <td class="wrap">${esc(r.chucDanh)}</td><td>${staffRoleTag(r)}</td>
+      <td><span class="loai-tag ${r.loaiPhieu === 'GV' ? 'gv' : 'htpv'}" style="margin:0;">${esc(r.loaiPhieu)}</span></td>
+      <td class="mail">${esc(r.email)}</td>
+      <td>${r.nguoiCham ? `<span class="msnv">${esc(r.nguoiCham)}</span>${r.donViCham ? `<div class="muted-sm">${esc(r.donViCham)}</div>` : ''}` : '<span class="muted-sm">—</span>'}</td>
+      <td>${acts}</td></tr>`;
+  }).join('') : '<tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">Không có nhân sự phù hợp.</td></tr>';
+  const locked = staffAdmin.rows.filter(r => r.khoa).length;
+  document.getElementById('staff-count').textContent =
+    `Hiển thị ${rows.length}/${staffAdmin.rows.length} dòng` + (locked ? ` · ${locked} dòng đã khóa` : '');
+}
+
+function openStaffForm(k) {
+  const edit = k !== undefined && k !== null;
+  const r = edit ? staffAdmin.rows[k] : { msnv: '', hoTen: '', chucDanh: '', donVi: staffAdmin.donVi, vaiTro: '', email: '', donViLon: staffAdmin.lonByUnit[staffAdmin.donVi] || staffAdmin.donViLon, loaiPhieu: 'HCHTPV', nguoiCham: '', donViCham: '' };
+  const selOpts = (list, cur, blank) => (blank ? `<option value="">${blank}</option>` : '') +
+    (list.indexOf(cur) >= 0 || !cur ? list : [cur].concat(list)).map(u => `<option value="${esc(u)}"${u === cur ? ' selected' : ''}>${esc(u)}</option>`).join('');
+  let modal = document.getElementById('staff-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'staff-modal'; modal.className = 'modal-backdrop';
+    document.body.appendChild(modal);
+  }
+  const isHr = r.vaiTro === 'hr';
+  modal._ctx = { edit: edit, orig: edit ? { msnv: r.msnv, loaiPhieu: r.loaiPhieu, row: r.row, donVi: r.donVi } : null };
+  modal.innerHTML = `<div class="modal-box" style="text-align:left;max-width:640px;max-height:92vh;overflow:auto;">
+    <h3 style="color:var(--navy);margin:0 0 14px;font-size:1.05rem;">${edit ? '✏️ Sửa nhân sự' : '➕ Thêm nhân sự'}</h3>
+    <div class="staff-form">
+      <div><label for="sf-msnv">Mã số (MSNV) *</label>
+        <input type="text" id="sf-msnv" value="${esc(r.msnv)}" maxlength="20" autocomplete="off" inputmode="text">
+        <div class="hint">Gõ đúng như trên thẻ, kể cả số 0 đầu (vd. 087182021346).</div></div>
+      <div><label for="sf-hoten">Họ và tên *</label><input type="text" id="sf-hoten" value="${esc(r.hoTen)}" maxlength="100" autocomplete="off"></div>
+      <div><label for="sf-cd">Chức danh (CD/CV)</label><input type="text" id="sf-cd" value="${esc(r.chucDanh)}" maxlength="100" autocomplete="off"></div>
+      <div><label for="sf-dv">Đơn vị *</label>
+        <select id="sf-dv" onchange="staffUnitChanged()">${selOpts(staffAdmin.donViOptions, r.donVi)}</select></div>
+      <div><label for="sf-dvl">Đơn vị lớn (cột ĐƠN VỊ)</label>
+        <select id="sf-dvl">${selOpts(staffAdmin.donViLonOptions, r.donViLon, '— (để trống) —')}</select></div>
+      <div><label for="sf-loai">Loại phiếu *</label>
+        <select id="sf-loai"><option value="HCHTPV"${r.loaiPhieu === 'HCHTPV' ? ' selected' : ''}>HCHTPV</option><option value="GV"${r.loaiPhieu === 'GV' ? ' selected' : ''}>GV</option></select>
+        <div class="hint">HCHTPV: Hành chính, hỗ trợ, phục vụ · GV: Giảng viên, NCV, trợ giảng.</div></div>
+      <div><label for="sf-role">Vai trò</label>
+        ${isHr ? '<input type="text" id="sf-role" value="Tổ chức cán bộ (HR)" readonly>'
+               : `<select id="sf-role"><option value=""${!r.vaiTro ? ' selected' : ''}>Nhân viên</option><option value="x"${r.vaiTro === 'x' ? ' selected' : ''}>Trưởng đơn vị (x)</option></select>`}</div>
+      <div><label for="sf-email">Email</label><input type="text" id="sf-email" value="${esc(r.email)}" maxlength="120" autocomplete="off" inputmode="email">
+        <div class="hint">Bắt buộc với Trưởng đơn vị (nhận mã OTP).</div></div>
+      <div><label for="sf-nc">Người chấm (MSNV) <span class="muted-sm">tùy chọn</span></label><input type="text" id="sf-nc" value="${esc(r.nguoiCham)}" maxlength="20" autocomplete="off"></div>
+      <div><label for="sf-dvc">Đơn vị chấm <span class="muted-sm">tùy chọn</span></label><input type="text" id="sf-dvc" value="${esc(r.donViCham)}" maxlength="150" autocomplete="off"></div>
+    </div>
+    <div id="sf-status" class="status-msg"></div>
+    <div class="flex-gap" style="margin-top:14px;">
+      <button class="btn btn-primary" id="sf-save" onclick="saveStaffForm()">💾 Lưu</button>
+      <button class="btn btn-gray" onclick="closeStaffForm()">Hủy</button>
+    </div>
+  </div>`;
+  modal.classList.remove('hidden');
+  setTimeout(() => { const el = document.getElementById(edit ? 'sf-hoten' : 'sf-msnv'); if (el) el.focus(); }, 30);
+}
+/** Đổi Đơn vị trong form → gợi ý lại Đơn vị lớn theo các dòng sẵn có của đơn vị đó */
+function staffUnitChanged() {
+  const u = document.getElementById('sf-dv').value, g = staffAdmin.lonByUnit[u];
+  const el = document.getElementById('sf-dvl');
+  if (g && el && [...el.options].some(o => o.value === g)) el.value = g;
+}
+function closeStaffForm() { const m = document.getElementById('staff-modal'); if (m) m.classList.add('hidden'); }
+
+async function saveStaffForm() {
+  const m = document.getElementById('staff-modal');
+  const cx = m._ctx || {};
+  const v = id => (document.getElementById(id) || {}).value || '';
+  const roleEl = document.getElementById('sf-role');
+  const args = {
+    mode: cx.edit ? 'edit' : 'add', donVi: v('sf-dv'),
+    msnv: v('sf-msnv').trim(), hoTen: v('sf-hoten').trim(), chucDanh: v('sf-cd').trim(), donViLon: v('sf-dvl').trim(),
+    loaiPhieu: v('sf-loai'), vaiTro: roleEl && roleEl.tagName === 'SELECT' ? roleEl.value : '',
+    email: v('sf-email').trim(), nguoiCham: v('sf-nc').trim(), donViCham: v('sf-dvc').trim()
+  };
+  if (cx.edit) { args.origMsnv = cx.orig.msnv; args.origLoai = cx.orig.loaiPhieu; args.origDonVi = cx.orig.donVi; args.row = cx.orig.row; }
+  const st = document.getElementById('sf-status');
+  const btn = document.getElementById('sf-save');
+  const fail = msg => { st.className = 'status-msg done'; st.textContent = '⚠️ ' + msg; };
+  if (!/^[A-Za-z0-9]{3,20}$/.test(args.msnv)) return fail('Mã số chỉ gồm chữ và số, 3–20 ký tự.');
+  if (!args.hoTen) return fail('Vui lòng nhập họ tên.');
+  if (!args.donVi) return fail('Vui lòng chọn đơn vị.');
+  setBusy(btn, true, '⏳ Đang lưu...');
+  try {
+    await api('saveStaffAdmin', args);
+    closeStaffForm();
+    await loadStaffAdmin();
+    const s = document.getElementById('staff-status');
+    s.className = 'status-msg ready'; s.textContent = '✅ Đã lưu ' + args.hoTen + ' (' + args.msnv + ').';
+  } catch (e) { if (!e.handled) fail(e.message); }
+  finally { setBusy(btn, false); }
+}
+
+async function toggleStaffLock(k) {
+  const r = staffAdmin.rows[k];
+  const lock = !r.khoa;
+  if (!confirm(lock ? `Khóa tài khoản ${r.hoTen} (${r.msnv})?\n\nNgười này sẽ không đăng nhập được và không còn là Trưởng đơn vị / người chấm. Dữ liệu phiếu vẫn giữ nguyên.`
+                    : `Mở khóa cho ${r.hoTen} (${r.msnv})?`)) return;
+  try {
+    const res = await api('setStaffLock', { msnv: r.msnv, donVi: r.donVi, loaiPhieu: r.loaiPhieu, row: r.row, locked: lock });
+    await loadStaffAdmin();
+    const s = document.getElementById('staff-status');
+    s.className = 'status-msg ' + (res.warning ? 'warn' : 'ready');
+    s.textContent = (lock ? '🔒 Đã khóa ' : '🔓 Đã mở khóa ') + r.hoTen + '.' + (res.warning ? ' ' + res.warning : '');
+  } catch (e) { showError(e); }
+}
+
+async function deleteStaff(k) {
+  const r = staffAdmin.rows[k];
+  if (!confirm(`XÓA dòng nhân sự này?\n\n${r.hoTen} (${r.msnv}) — ${r.loaiPhieu}\n\nPhiếu đã nộp vẫn được giữ lại. Nếu chỉ muốn ngừng sử dụng, nên dùng "Khóa". Không hoàn tác được.`)) return;
+  try {
+    const res = await api('deleteStaffAdmin', { msnv: r.msnv, donVi: r.donVi, loaiPhieu: r.loaiPhieu, row: r.row });
+    await loadStaffAdmin();
+    const s = document.getElementById('staff-status');
+    s.className = 'status-msg ready';
+    s.textContent = '🗑 Đã xóa ' + r.hoTen + '.' + (res.hadEvaluations ? ' (Phiếu đã nộp của người này vẫn được giữ.)' : '');
+  } catch (e) { showError(e); }
 }
 
 function gradeCountBlock(cnt, total) {
