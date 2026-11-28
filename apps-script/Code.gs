@@ -22,7 +22,7 @@
  * ============================================================
  */
 
-const API_VERSION   = "2026.11.27";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
+const API_VERSION   = "2026.11.28b";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
 const SHEET_NHANSU  = "DanhSachNhanSu";
 const SHEET_DANHGIA = "DuLieuDanhGia";
 const SHEET_LOGIN   = "LichSuDangNhap";
@@ -105,7 +105,11 @@ const ROUTES = {
   exportReport:             { auth: "hr",      fn: exportReport_ },
   exportCSVData:            { auth: "hr",      fn: exportCSVData_ },
   exportExcelData:          { auth: "hr",      fn: exportExcelData_ },
-  getExportTCCB:            { auth: "hr",      fn: getExportTCCB_ }
+  getExportTCCB:            { auth: "hr",      fn: getExportTCCB_ },
+  listStaffAdmin:           { auth: "hr",      fn: listStaffAdmin_ },
+  saveStaffAdmin:           { auth: "hr",      fn: saveStaffAdmin_ },
+  setStaffLock:             { auth: "hr",      fn: setStaffLock_ },
+  deleteStaffAdmin:         { auth: "hr",      fn: deleteStaffAdmin_ }
 };
 
 // ============================================================
@@ -157,7 +161,12 @@ function login_(args, _user, req) {
   if (!msnv) throw appError_("Vui lòng nhập mã số", "BAD_INPUT");
   checkRateLimit_(ctx.ip);
 
-  const matches = findStaff_(msnv);
+  const allMatches = findStaff_(msnv, true);
+  const matches = allMatches.filter(m => !m.locked);
+  if (!matches.length && allMatches.length) {
+    logLogin_(ctx, { msnv: msnv, hoTen: allMatches[0].hoTen, donVi: allMatches[0].donVi, role: allMatches[0].role }, "⛔ Tài khoản bị khóa");
+    throw appError_("Tài khoản của Quý Thầy/Cô đang bị khóa. Vui lòng liên hệ Phòng Tổ chức cán bộ.", "LOCKED");
+  }
   if (!matches.length) {
     registerFail_(ctx.ip);
     logLogin_(ctx, { msnv: msnv, hoTen: "(Không tìm thấy)", donVi: "(Không tìm thấy)", role: "" }, "❌ Sai mã số");
@@ -311,10 +320,11 @@ function switchUnit_(args, user, req) {
   return { token: signToken_(next, mfa), user: next, units: unitList_(matches) };
 }
 
-function findStaff_(msnv) {
+function findStaff_(msnv, withLocked) {
   const sheet = getSheet_(SHEET_NHANSU);
   const width = sheet.getLastColumn();
   const h  = sheet.getRange(1, 1, 1, width).getValues()[0].map(str_);
+  const iK = h.findIndex(x => /^KHOA$/.test(normHeader_(x)));
   const iM = h.indexOf("MSNV"), iH = h.indexOf("HoTen"), iD = h.indexOf("DonVi"), iR = h.indexOf("TRUONG DON VI");
   const iE = h.findIndex(x => /^(e-?mail|mail)\b/i.test(x));
   const iL = h.findIndex(x => /^LOAI ?PHIEU$/.test(normHeader_(x)));
@@ -330,7 +340,8 @@ function findStaff_(msnv) {
       donVi: str_(r[iD]),
       role:  role === "hr" ? "hr" : role === "x" ? "manager" : "staff",
       loaiPhieu: iL >= 0 ? normLoai_(r[iL]) : LOAI_HCHTPV,
-      email: isEmail_(e) ? e : ""
+      email: isEmail_(e) ? e : "",
+      locked: iK >= 0 && isLockedVal_(r[iK])
     };
   });
 
@@ -340,7 +351,7 @@ function findStaff_(msnv) {
   let out = parse(readRows_(sheet, findRows_(sheet, iM, key, false), width).map(x => x.r));
   // Dự phòng: đọc cả sheet nếu không tìm thấy (vd. ô định dạng số hiển thị khác)
   if (!out.length) out = parse(sheet.getDataRange().getValues().slice(1));
-  return out;
+  return withLocked ? out : out.filter(m => !m.locked);
 }
 
 function checkRateLimit_(ip) {
@@ -866,6 +877,7 @@ function gradingMap_() {
   const iL = h.findIndex(x => /^LOAI ?PHIEU$/.test(normHeader_(x)));
   const iG = h.findIndex(x => /^NGUOI ?CHAM$/.test(normHeader_(x)));
   const iV = h.findIndex(x => /^DON ?VI ?CHAM$/.test(normHeader_(x)));
+  const iK = h.findIndex(x => /^KHOA$/.test(normHeader_(x)));
   const slots = {}, managers = {}, privileged = {};
   for (let i = 1; i < data.length; i++) {
     const id = normalizeId_(data[i][iM]);
@@ -875,6 +887,7 @@ function gradingMap_() {
     const loai = iL >= 0 ? normLoai_(data[i][iL]) : LOAI_HCHTPV;
     slots[id + "|" + donVi + "|" + loai] = { nguoiCham: iG >= 0 ? normalizeId_(data[i][iG]) : "",
                                               donViCham: iV >= 0 ? str_(data[i][iV]) : "", role: role };
+    if (iK >= 0 && isLockedVal_(data[i][iK])) continue;   // tài khoản bị khóa: không còn là Trưởng đơn vị / người chấm
     if (role === "x") { (managers[donVi] = managers[donVi] || {})[id] = true; }
     if (role === "x" || role === "hr") privileged[id] = true;
   }
@@ -1049,6 +1062,344 @@ function capNhatTuDuyet() {
     return { n: writes.length };
   });
   notify_("✅ Đã tự duyệt " + res.n + " phiếu của Trưởng đơn vị (điểm tự chấm → cột Trưởng đơn vị chấm).");
+}
+
+// ============================================================
+// QUẢN LÝ NHÂN SỰ (HR): thêm / sửa / khóa / xóa nhân sự CỦA ĐƠN VỊ MÌNH trong sheet DanhSachNhanSu
+//  • Phạm vi: đơn vị của vị trí HR đang đăng nhập + các đơn vị có cùng "Đơn vị lớn" (cột ĐƠN VỊ) với HR;
+//    nếu HR chưa có Đơn vị lớn thì chỉ đơn vị của HR. Ô Đơn vị / Đơn vị lớn chọn từ danh sách lấy ngay từ sheet.
+//  • Mã số (MSNV) luôn ghi dạng văn bản để giữ số 0 ở đầu (vd. 087182021346).
+//  • Khóa: cột "Khoa" (x = khóa). Tài khoản khóa không đăng nhập được, không còn là Trưởng đơn vị / người chấm.
+//  • Không tạo / gỡ quyền HR, không khóa / xóa dòng HR hoặc chính mình từ giao diện (làm trực tiếp trên sheet).
+//  • Mọi thay đổi ghi vào sheet NhatKyNhanSu.
+// ============================================================
+const SHEET_NHATKY_NS = "NhatKyNhanSu";
+const STAFF_LOCK_TTL  = 21600;   // giây; CacheService tối đa 6 giờ
+
+function isLockedVal_(v) { const s = str_(v); return s !== "" && !/^(0|false|no|khong|không)$/i.test(s); }
+function slotLockKey_(msnv, donVi, loai) { return "lock_" + normalizeId_(msnv) + "|" + str_(donVi) + "|" + normLoai_(loai); }
+
+function staffCols_(sheet) {
+  const width = sheet.getLastColumn();
+  const raw = sheet.getRange(1, 1, 1, width).getValues()[0].map(str_);
+  const n = raw.map(normHeader_);
+  const c = {
+    width: width,
+    msnv: raw.indexOf("MSNV"), hoTen: raw.indexOf("HoTen"), donVi: raw.indexOf("DonVi"),
+    role: raw.indexOf("TRUONG DON VI"),
+    chucDanh: n.findIndex(x => /^(CD\s*\/\s*CV|CHUC DANH|CHUC VU)/.test(x)),
+    email: raw.findIndex(x => /^(e-?mail|mail)\b/i.test(x)),
+    loai: n.findIndex(x => /^LOAI ?PHIEU$/.test(x)),
+    nguoiCham: n.findIndex(x => /^NGUOI ?CHAM$/.test(x)),
+    donViCham: n.findIndex(x => /^DON ?VI ?CHAM$/.test(x)),
+    khoa: n.findIndex(x => /^KHOA$/.test(x)),
+    donViLon: -1
+  };
+  c.donViLon = n.findIndex((x, i) => i !== c.donVi && /^(DON VI|DON VI LON|DON VI QUAN LY|KHOI)$/.test(x));
+  return c;
+}
+
+/** Bảo đảm có các cột LoaiPhieu / NguoiCham / DonViCham / Khoa (thêm tiêu đề nếu thiếu) */
+function ensureStaffCols_(sheet) {
+  let c = staffCols_(sheet);
+  if (c.msnv < 0 || c.hoTen < 0 || c.donVi < 0) throw appError_("Sheet " + SHEET_NHANSU + " thiếu cột MSNV / HoTen / DonVi", "CONFIG");
+  [["loai", "LoaiPhieu"], ["nguoiCham", "NguoiCham"], ["donViCham", "DonViCham"], ["khoa", "Khoa"]].forEach(p => {
+    if (c[p[0]] < 0) {
+      ensureSize_(sheet, 0, c.width + 1);
+      sheet.getRange(1, c.width + 1).setValue(p[1]).setFontWeight("bold");
+      c = staffCols_(sheet);
+    }
+  });
+  return c;
+}
+
+function staffRowObj_(r, c, rowNum) {
+  const role = c.role >= 0 ? str_(r[c.role]).toLowerCase() : "";
+  return {
+    row: rowNum,
+    msnv: str_(r[c.msnv]),
+    hoTen: str_(r[c.hoTen]),
+    chucDanh: c.chucDanh >= 0 ? str_(r[c.chucDanh]) : "",
+    donVi: str_(r[c.donVi]),
+    donViLon: c.donViLon >= 0 ? str_(r[c.donViLon]) : "",
+    vaiTro: role === "hr" ? "hr" : role === "x" ? "x" : "",
+    email: c.email >= 0 ? str_(r[c.email]) : "",
+    loaiPhieu: c.loai >= 0 ? normLoai_(r[c.loai]) : LOAI_HCHTPV,
+    nguoiCham: c.nguoiCham >= 0 ? str_(r[c.nguoiCham]) : "",
+    donViCham: c.donViCham >= 0 ? str_(r[c.donViCham]) : "",
+    khoa: c.khoa >= 0 && isLockedVal_(r[c.khoa])
+  };
+}
+
+/** Phạm vi HR quản lý: đơn vị của HR + các đơn vị cùng "Đơn vị lớn" với HR */
+function staffScope_(vals, c, user) {
+  const freq = {};
+  let lon = "";
+  if (c.donViLon >= 0) {
+    vals.forEach(r => {
+      if (str_(r[c.donVi]) !== user.donVi) return;
+      const g = str_(r[c.donViLon]);
+      if (!g) return;
+      if (matchesId_(r[c.msnv], user.msnv)) lon = lon || g;   // dòng của chính HR được ưu tiên
+      freq[g] = (freq[g] || 0) + 1;
+    });
+    if (!lon) lon = Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0] || "";
+  }
+  const units = {};
+  units[user.donVi] = true;
+  if (lon) vals.forEach(r => { if (str_(r[c.msnv]) && str_(r[c.donViLon]) === lon && str_(r[c.donVi])) units[str_(r[c.donVi])] = true; });
+  return { lon: lon, units: units };
+}
+
+function listStaffAdmin_(_args, user) {
+  const sheet = getSheet_(SHEET_NHANSU);
+  const c = staffCols_(sheet);
+  if (c.msnv < 0 || c.hoTen < 0 || c.donVi < 0) throw appError_("Sheet " + SHEET_NHANSU + " thiếu cột MSNV / HoTen / DonVi", "CONFIG");
+  const last = sheet.getLastRow();
+  const vals = last >= 2 ? sheet.getRange(2, 1, last - 1, c.width).getValues() : [];
+  const scope = staffScope_(vals, c, user);
+  const rows = [], lonAll = {}, freq = {};
+  vals.forEach((r, i) => {
+    if (!str_(r[c.msnv])) return;
+    const g = c.donViLon >= 0 ? str_(r[c.donViLon]) : "";
+    if (g) lonAll[g] = true;
+    const dv = str_(r[c.donVi]);
+    if (!scope.units[dv]) return;
+    rows.push(staffRowObj_(r, c, i + 2));
+    if (g) { (freq[dv] = freq[dv] || {})[g] = ((freq[dv] || {})[g] || 0) + 1; }
+  });
+  rows.sort((a, b) => a.hoTen.localeCompare(b.hoTen, "vi") || a.loaiPhieu.localeCompare(b.loaiPhieu));
+  const lonByUnit = {};
+  Object.keys(freq).forEach(dv => { lonByUnit[dv] = Object.keys(freq[dv]).sort((a, b) => freq[dv][b] - freq[dv][a])[0]; });
+  const donViOptions = Object.keys(scope.units).sort((a, b) => (a === user.donVi ? -1 : b === user.donVi ? 1 : a.localeCompare(b, "vi")));
+  return {
+    donVi: user.donVi, donViLon: lonByUnit[user.donVi] || scope.lon,
+    donViOptions: donViOptions, donViLonOptions: Object.keys(lonAll).sort((a, b) => a.localeCompare(b, "vi")),
+    lonByUnit: lonByUnit, rows: rows, self: user.msnv
+  };
+}
+
+/** Tìm đúng dòng nhân sự (cùng đơn vị của HR) theo MSNV + loại phiếu; dòng gợi ý `row` chỉ để nhanh */
+function findStaffRow_(sheet, c, user, args) {
+  const id = normalizeId_(args.msnv), loai = normLoai_(args.loaiPhieu);
+  const donVi = str_(args.donVi) || user.donVi;
+  const last = sheet.getLastRow();
+  const vals = last >= 2 ? sheet.getRange(2, 1, last - 1, c.width).getValues() : [];
+  const scope = staffScope_(vals, c, user);
+  if (!scope.units[donVi]) throw appError_("Đơn vị này nằm ngoài phạm vi quản lý của Quý Thầy/Cô.", "FORBIDDEN");
+  const match = r => normalizeId_(r[c.msnv]) === id && str_(r[c.donVi]) === donVi &&
+                     (c.loai < 0 || normLoai_(r[c.loai]) === loai);
+  const hint = parseInt(args.row, 10) - 2;
+  let idx = (id && hint >= 0 && hint < vals.length && match(vals[hint])) ? hint : (id ? vals.findIndex(match) : -1);
+  if (idx < 0) throw appError_("Không tìm thấy nhân sự này trong đơn vị của Quý Thầy/Cô (sheet có thể vừa được sửa). Vui lòng tải lại danh sách.", "NOT_FOUND");
+  return { row: idx + 2, r: vals[idx], all: vals, scope: scope };
+}
+
+function guardStaffTarget_(r, c, user) {
+  if (c.role >= 0 && str_(r[c.role]).toLowerCase() === "hr")
+    throw appError_("Không khóa / xóa tài khoản Tổ chức cán bộ (HR) từ giao diện này. Vui lòng sửa trực tiếp trên sheet.", "FORBIDDEN");
+  if (matchesId_(r[c.msnv], user.msnv))
+    throw appError_("Không thể khóa / xóa chính tài khoản đang đăng nhập.", "FORBIDDEN");
+}
+
+function hasEvaluations_(msnv, donVi) {
+  const key = normalizeId_(msnv);
+  if (!key) return false;
+  const chk = (sheet, iM, iD, w) => !!sheet && readRows_(sheet, findRows_(sheet, iM, key, false), w)
+    .some(x => matchesId_(x.r[iM], msnv) && str_(x.r[iD]) === donVi);
+  return chk(getV2Sheet_(false), V2COL.MSNV, V2COL.DONVI, V2_TOTAL_COLS) ||
+         chk(getSheet_(SHEET_DANHGIA, true), COL.MSNV, COL.DONVI, TOTAL_COLS);
+}
+
+function countReferrers_(all, c, id) {
+  if (c.nguoiCham < 0) return 0;
+  return all.filter(r => normalizeId_(r[c.nguoiCham]) === id && normalizeId_(r[c.msnv]) !== id).length;
+}
+
+function logStaff_(user, action, it, detail) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sh = ss.getSheetByName(SHEET_NHATKY_NS);
+    if (!sh) {
+      sh = ss.insertSheet(SHEET_NHATKY_NS);
+      sh.appendRow(["Thời gian", "HR (MSNV)", "HR họ tên", "Hành động", "MSNV", "Họ tên", "Đơn vị", "Loại phiếu", "Chi tiết"]);
+      sh.getRange(1, 1, 1, 9).setFontWeight("bold");
+    }
+    const n = sh.getLastRow() + 1;
+    sh.getRange(n, 2).setNumberFormat("@");
+    sh.getRange(n, 5).setNumberFormat("@");
+    sh.getRange(n, 1, 1, 9).setValues([[new Date(), str_(user.msnv), str_(user.hoTen), action,
+      str_(it.msnv), safeCell_(it.hoTen), str_(it.donVi), str_(it.loaiPhieu), safeCell_(detail || "")]]);
+  } catch (e) { /* nhật ký lỗi không được làm hỏng thao tác chính */ }
+}
+
+function parseStaffInput_(a) {
+  const msnv = str_(a.msnv);
+  if (!/^[A-Za-z0-9]{3,20}$/.test(msnv))
+    throw appError_("Mã số (MSNV) chỉ gồm chữ và số, 3–20 ký tự (giữ nguyên số 0 ở đầu)", "BAD_INPUT");
+  const hoTen = clip_(a.hoTen, 100);
+  if (!hoTen) throw appError_("Vui lòng nhập họ tên", "BAD_INPUT");
+  const loai = str_(a.loaiPhieu).toUpperCase();
+  if (loai !== LOAI_GV && loai !== LOAI_HCHTPV) throw appError_("Loại phiếu không hợp lệ", "BAD_INPUT");
+  const vaiTro = str_(a.vaiTro).toLowerCase();
+  if (["", "x", "hr"].indexOf(vaiTro) < 0) throw appError_("Vai trò không hợp lệ", "BAD_INPUT");
+  const email = str_(a.email).toLowerCase();
+  if (email && !isEmail_(email)) throw appError_("Email không hợp lệ", "BAD_INPUT");
+  const nguoiCham = str_(a.nguoiCham);
+  if (nguoiCham && !/^[A-Za-z0-9]{3,20}$/.test(nguoiCham)) throw appError_("Mã số người chấm chỉ gồm chữ và số", "BAD_INPUT");
+  return {
+    msnv: msnv, hoTen: hoTen, loaiPhieu: loai, vaiTro: vaiTro, email: email,
+    chucDanh: clip_(a.chucDanh, 100), donViLon: clip_(a.donViLon, 150),
+    nguoiCham: nguoiCham, donViCham: clip_(a.donViCham, 150)
+  };
+}
+
+/** Thêm mới (args.mode = "add") hoặc sửa (args.mode = "edit" + origMsnv / origLoai / row) một nhân sự của đơn vị HR */
+function saveStaffAdmin_(args, user) {
+  const a = parseStaffInput_(args);
+  const isEdit = args.mode === "edit";
+  return withLock_(() => {
+    const sheet = getSheet_(SHEET_NHANSU);
+    const c = ensureStaffCols_(sheet);
+    const id = normalizeId_(a.msnv);
+
+    let target = null, before = null;
+    if (isEdit) {
+      target = findStaffRow_(sheet, c, user, { msnv: args.origMsnv, loaiPhieu: args.origLoai, row: args.row, donVi: args.origDonVi });
+      before = staffRowObj_(target.r, c, target.row);
+    }
+    const all = target ? target.all : (sheet.getLastRow() >= 2 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, c.width).getValues() : []);
+    const scope = target ? target.scope : staffScope_(all, c, user);
+    const donVi = str_(args.donVi) || (isEdit ? before.donVi : user.donVi);
+    if (!scope.units[donVi]) throw appError_("Đơn vị \"" + donVi + "\" nằm ngoài phạm vi quản lý của Quý Thầy/Cô.", "FORBIDDEN");
+
+    // Trùng vị trí (MSNV + đơn vị + loại phiếu)
+    const dup = all.some((r, i) => (!target || i + 2 !== target.row) && normalizeId_(r[c.msnv]) === id &&
+                                    str_(r[c.donVi]) === donVi && normLoai_(r[c.loai]) === a.loaiPhieu);
+    if (dup) throw appError_("Nhân sự này đã có trong đơn vị với loại phiếu này.", "DUPLICATE");
+
+    // Vai trò: không tạo / gỡ HR từ giao diện
+    let vaiTro = a.vaiTro;
+    if (isEdit && before.vaiTro === "hr") vaiTro = "hr";
+    else if (vaiTro === "hr") throw appError_("Không cấp quyền Tổ chức cán bộ (HR) từ giao diện này. Vui lòng sửa trực tiếp trên sheet.", "FORBIDDEN");
+
+    // Trưởng đơn vị / HR phải có email nhận OTP
+    let email = a.email;
+    if (!email && vaiTro) {
+      const other = all.find(r => normalizeId_(r[c.msnv]) === id && c.email >= 0 && isEmail_(r[c.email]));
+      if (other) email = str_(other[c.email]).toLowerCase();
+    }
+    if (vaiTro && !email) throw appError_("Trưởng đơn vị phải có email để nhận mã OTP đăng nhập.", "BAD_INPUT");
+
+    // Đổi MSNV / loại phiếu của người đã có phiếu đánh giá sẽ làm mất liên kết lịch sử
+    if (isEdit && (normalizeId_(before.msnv) !== id || before.loaiPhieu !== a.loaiPhieu || before.donVi !== donVi) && hasEvaluations_(before.msnv, before.donVi))
+      throw appError_("Nhân sự này đã có phiếu đánh giá nên không đổi được Mã số, Loại phiếu hoặc Đơn vị. " +
+                      "Hãy khóa dòng này và thêm một dòng mới.", "BAD_INPUT");
+
+    // Người chấm / đơn vị chấm
+    const ncId = normalizeId_(a.nguoiCham);
+    if (a.donViCham && !ncId) throw appError_("Chỉ ghi Đơn vị chấm khi đã có Người chấm.", "BAD_INPUT");
+    if (ncId) {
+      const map = gradingMap_();
+      const self = ncId === id && !!vaiTro;
+      if (!self && !map.privileged[ncId])
+        throw appError_("Người chấm (" + a.nguoiCham + ") phải là Trưởng đơn vị hoặc HR đang hoạt động trong danh sách.", "BAD_INPUT");
+      if (a.donViCham && !self && !(map.managers[a.donViCham] || {})[ncId])
+        throw appError_("Đơn vị chấm \"" + a.donViCham + "\" không phải đơn vị mà người chấm làm Trưởng đơn vị.", "BAD_INPUT");
+    }
+
+    // Đơn vị lớn: chỉ chọn trong các giá trị đã có ở cột ĐƠN VỊ; mặc định theo các dòng khác của đơn vị
+    let donViLon = a.donViLon;
+    if (donViLon && c.donViLon >= 0 && !(isEdit && donViLon === before.donViLon) &&
+        !all.some(r => str_(r[c.donViLon]) === donViLon))
+      throw appError_("Đơn vị lớn \"" + donViLon + "\" chưa có trong cột ĐƠN VỊ của sheet. Vui lòng chọn trong danh sách.", "BAD_INPUT");
+    if (!donViLon && !isEdit && c.donViLon >= 0) {
+      const o = all.find(r => str_(r[c.donVi]) === donVi && str_(r[c.donViLon]));
+      if (o) donViLon = str_(o[c.donViLon]);
+    }
+
+    const vals = {};   // cột → giá trị; cột văn bản giữ nguyên số 0 đầu
+    const setv = (col, v, text) => { if (col >= 0) vals[col] = { v: v, text: !!text }; };
+    setv(c.msnv, a.msnv, true);
+    setv(c.hoTen, safeCell_(a.hoTen));
+    setv(c.chucDanh, safeCell_(a.chucDanh));
+    setv(c.donVi, donVi);
+    setv(c.role, vaiTro);
+    setv(c.email, email);
+    setv(c.donViLon, safeCell_(donViLon));
+    setv(c.loai, a.loaiPhieu);
+    setv(c.nguoiCham, a.nguoiCham, true);
+    setv(c.donViCham, safeCell_(a.donViCham));
+
+    let row, action, detail = "";
+    if (isEdit) {
+      row = target.row; action = "Sửa";
+      const changes = [];
+      const cmp = (label, o, n) => { if (str_(o) !== str_(n)) changes.push(label + ": \"" + str_(o) + "\" → \"" + str_(n) + "\""); };
+      cmp("MSNV", before.msnv, a.msnv); cmp("Đơn vị", before.donVi, donVi); cmp("Họ tên", before.hoTen, a.hoTen); cmp("Chức danh", before.chucDanh, a.chucDanh);
+      cmp("Vai trò", before.vaiTro, vaiTro); cmp("Email", before.email, email); cmp("Đơn vị lớn", before.donViLon, donViLon);
+      cmp("Loại phiếu", before.loaiPhieu, a.loaiPhieu); cmp("Người chấm", before.nguoiCham, a.nguoiCham); cmp("Đơn vị chấm", before.donViCham, a.donViCham);
+      detail = changes.join("; ");
+      Object.keys(vals).forEach(k => {
+        const col = Number(k), cur = target.r[col];
+        if (col === c.donVi && str_(cur) === donVi) return;       // đơn vị không đổi
+        if (col === c.msnv && normalizeId_(cur) === id && str_(cur) === a.msnv) return;   // giữ nguyên ô MSNV nếu không đổi
+        const cell = sheet.getRange(row, col + 1);
+        if (vals[k].text) cell.setNumberFormat("@");
+        cell.setValue(vals[k].v);
+      });
+    } else {
+      row = Math.max(sheet.getLastRow(), 1) + 1; action = "Thêm";
+      const line = new Array(c.width).fill("");
+      Object.keys(vals).forEach(k => { line[Number(k)] = vals[k].v; });
+      ensureSize_(sheet, row, c.width);
+      [c.msnv, c.nguoiCham].forEach(col => { if (col >= 0) sheet.getRange(row, col + 1).setNumberFormat("@"); });
+      sheet.getRange(row, 1, 1, c.width).setValues([line]);
+      detail = "Thêm mới: " + a.hoTen + " (" + a.msnv + ")";
+    }
+    SpreadsheetApp.flush();
+    const saved = staffRowObj_(sheet.getRange(row, 1, 1, c.width).getValues()[0], c, row);
+    logStaff_(user, action, saved, detail);
+    return { item: saved };
+  });
+}
+
+/** Khóa / mở khóa một dòng nhân sự (khóa → không đăng nhập được, không còn là Trưởng đơn vị / người chấm) */
+function setStaffLock_(args, user) {
+  const lock = args.locked === true || args.locked === "true" || args.locked === 1;
+  return withLock_(() => {
+    const sheet = getSheet_(SHEET_NHANSU);
+    const c = ensureStaffCols_(sheet);
+    const f = findStaffRow_(sheet, c, user, args);
+    guardStaffTarget_(f.r, c, user);
+    sheet.getRange(f.row, c.khoa + 1).setValue(lock ? "x" : "");
+    SpreadsheetApp.flush();
+    const it = staffRowObj_(sheet.getRange(f.row, 1, 1, c.width).getValues()[0], c, f.row);
+    const cache = CacheService.getScriptCache(), key = slotLockKey_(it.msnv, it.donVi, it.loaiPhieu);
+    if (lock) cache.put(key, "1", STAFF_LOCK_TTL); else cache.remove(key);   // chặn ngay phiên đang mở
+    const refs = lock && it.vaiTro ? countReferrers_(f.all, c, normalizeId_(it.msnv)) : 0;
+    logStaff_(user, lock ? "Khóa" : "Mở khóa", it, "");
+    return { item: it, warning: refs ? "Người này đang được chọn làm người chấm của " + refs + " vị trí; các phiếu đó sẽ quay về quy tắc chấm mặc định." : "" };
+  });
+}
+
+/** Xóa hẳn một dòng nhân sự (phiếu đã nộp vẫn giữ nguyên). Nên dùng Khóa nếu chỉ muốn ngừng sử dụng. */
+function deleteStaffAdmin_(args, user) {
+  return withLock_(() => {
+    const sheet = getSheet_(SHEET_NHANSU);
+    const c = ensureStaffCols_(sheet);
+    const f = findStaffRow_(sheet, c, user, args);
+    guardStaffTarget_(f.r, c, user);
+    const it = staffRowObj_(f.r, c, f.row);
+    const refs = countReferrers_(f.all, c, normalizeId_(it.msnv));
+    if (refs) throw appError_("Người này đang được chọn làm Người chấm của " + refs + " vị trí. Hãy đổi Người chấm của các vị trí đó trước khi xóa.", "BAD_INPUT");
+    const had = hasEvaluations_(it.msnv, it.donVi);
+    sheet.deleteRow(f.row);
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().remove(slotLockKey_(it.msnv, it.donVi, it.loaiPhieu));
+    logStaff_(user, "Xóa", it, had ? "Đã có phiếu đánh giá (giữ nguyên dữ liệu phiếu)" : "");
+    return { deleted: true, hadEvaluations: had };
+  });
 }
 
 // ============================================================
@@ -1471,6 +1822,8 @@ function verifyToken_(token) {
   // Phiên Trưởng đơn vị / HR bắt buộc đã xác thực OTP (phiên cũ trước khi bật OTP bị từ chối)
   if (PRIVILEGED_ROLES.indexOf(payload.role) >= 0 && payload.mfa !== 1)
     throw appError_("Hệ thống đã bật xác thực OTP, vui lòng đăng nhập lại", "AUTH");
+  if (CacheService.getScriptCache().get(slotLockKey_(payload.msnv, payload.donVi, payload.loaiPhieu)))
+    throw appError_("Tài khoản của Quý Thầy/Cô đã bị khóa. Vui lòng liên hệ Phòng Tổ chức cán bộ.", "AUTH");
   return payload;
 }
 
