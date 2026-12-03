@@ -362,6 +362,40 @@
       .radio-option { font-size: 13px; padding: 9px 12px; }
       .section-header { font-size: 0.82rem; padding: 11px 13px; }
     }
+
+    /* DGGV LOGIN V2 — scoped to authentication screens */
+    #login-page .login-wrap { padding:0; display:grid; grid-template-columns: 1.08fr 1fr; background:#f7faf8; min-height:100vh; align-items:stretch; }
+    #login-page .login-brand { position:relative; overflow:hidden; display:flex; flex-direction:column; justify-content:space-between; gap:48px; padding:clamp(32px,5vw,80px); color:white; background:radial-gradient(ellipse at 100% 100%,#18876a 0%,transparent 60%),linear-gradient(145deg,#063c2c,#075e45); }
+    #login-page .login-brand:after { content:''; position:absolute; width:520px;height:520px; right:-260px;bottom:-260px;border:1px solid #ffffff20;border-radius:50%;box-shadow:0 0 0 40px #ffffff0a,0 0 0 80px #ffffff0a,0 0 0 120px #ffffff0a;pointer-events:none; }
+    #login-page .brand-head { display:flex;align-items:center;gap:16px;position:relative;z-index:1; }
+    #login-page .brand-head img { width:76px;height:76px;object-fit:contain;background:white;border-radius:50%;padding:4px;flex-shrink:0; }
+    #login-page .brand-university { font-size:12px;line-height:1.6;color:#d5e9df;font-weight:600; }
+    #login-page .brand-school { font-size:23px;font-weight:800;letter-spacing:.5px; }
+    #login-page .brand-content { position:relative;z-index:1;max-width:650px; }
+    #login-page .brand-kicker { font-size:12px;letter-spacing:2px;color:#bce6d1;font-weight:700;margin-bottom:20px; }
+    #login-page .brand-content h1 { font-size:clamp(30px,3.4vw,54px);line-height:1.23;font-weight:800;letter-spacing:-.8px; }
+    #login-page .brand-sub { font-size:18px;color:#d5e9df;margin-top:18px;line-height:1.6; }
+    #login-page .brand-rule { width:56px;height:4px;background:#dfc383;border-radius:4px;margin:28px 0; }
+    #login-page .brand-features { list-style:none;display:grid;gap:16px;font-size:14px;line-height:1.6;color:#e4f2eb; }
+    #login-page .brand-features li { display:flex;align-items:center;gap:12px; }
+    #login-page .brand-features li:before { content:'✓';display:grid;place-items:center;width:26px;height:26px;flex-shrink:0;border-radius:50%;background:#ffffff19;color:#d4f4e3; }
+    #login-page .brand-footer { font-size:12px;color:#bce0ce;position:relative;z-index:1; }
+    #login-page .login-panel { display:flex;align-items:center;justify-content:center;padding:48px clamp(24px,5vw,80px); }
+    #login-page .login-card { max-width:440px;width:100%;padding:0;background:transparent;box-shadow:none;border-radius:0; }
+    #login-page .login-eyebrow { color:#087451;font-size:12px;font-weight:800;letter-spacing:1.4px;margin-bottom:18px; }
+    #login-page .login-title { color:#123d2d;font-size:clamp(32px,4vw,44px);font-weight:800;letter-spacing:-1px;margin-bottom:12px; }
+    #login-page .login-intro { color:#586d62;font-size:14px;line-height:1.7;margin-bottom:34px; }
+    #login-page .form-group label { color:#294a39;font-size:14px;margin-bottom:10px; }
+    #login-page #cccd_input { border:1px solid #c5d8cc;border-radius:10px;min-height:56px;padding:14px 16px; }
+    #login-page #cccd_input:focus,#otp-modal #otp-input:focus { border-color:#087451;box-shadow:0 0 0 3px #08745120; }
+    #login-page #btn-login,#otp-modal #btn-otp-verify { background:#087451;border-radius:10px;min-height:54px;color:white; }
+    #login-page #btn-login:hover:not(:disabled),#otp-modal #btn-otp-verify:hover:not(:disabled) { background:#065c41;box-shadow:0 5px 16px #08745130; }
+    #login-page .login-note { display:flex;gap:12px;align-items:flex-start;background:#e8f2ec;border:1px solid #d7e8dd;border-radius:10px;padding:16px;margin-top:24px;color:#385e49;font-size:12px;line-height:1.7; }
+    #login-page .login-note svg { flex-shrink:0;margin-top:2px; }
+    #login-page .login-footer { border-top:1px solid #dce7df;margin-top:36px;padding-top:20px;font-size:11px;color:#63796b;line-height:1.7;text-align:center; }
+    #otp-modal .modal-box { border-top:5px solid #087451;border-radius:18px; }
+    #otp-modal h3 { color:#123d2d!important; }
+    @media(max-width:760px) { #login-page .login-wrap { grid-template-columns:1fr; } #login-page .login-brand { padding:28px 24px;gap:24px; } #login-page .brand-head img {width:56px;height:56px;} #login-page .brand-school {font-size:19px;} #login-page .brand-university {font-size:10px;} #login-page .brand-content h1 {font-size:28px;} #login-page .brand-sub {font-size:14px;margin-top:10px;} #login-page .brand-kicker {margin-bottom:10px;} #login-page .brand-rule,#login-page .brand-features,#login-page .brand-footer {display:none;} #login-page .login-panel {padding:32px 24px 40px;align-items:flex-start;} #login-page .login-intro {margin-bottom:24px;} }
   </style>
 </head>
 <body>
@@ -369,21 +403,36 @@
 <!-- ======================= ĐĂNG NHẬP ======================= -->
 <div id="login-page">
   <div class="login-wrap">
-    <div class="login-card">
-      <div class="login-logo">
+    <section class="login-brand" aria-label="Giới thiệu hệ thống">
+      <div class="brand-head">
         <img src="https://lh3.googleusercontent.com/d/1O9wKINWz8OJdXAEOzr2q4Lk6OHdTS7Sl" alt="Logo">
-        <h1>PHIẾU TỰ ĐÁNH GIÁ VC-NLĐ<br>ĐẠI HỌC Y DƯỢC TP. HỒ CHÍ MINH</h1>
-        <div class="sub">Giảng viên, nghiên cứu viên, trợ giảng · Hành chính, hỗ trợ, phục vụ</div>
+        <div><div class="brand-university">ĐẠI HỌC Y DƯỢC TP. HỒ CHÍ MINH</div><div class="brand-school">TRƯỜNG DƯỢC</div></div>
       </div>
-      <form id="login-form" autocomplete="off" onsubmit="handleVerify(event)">
-        <div class="form-group">
-          <label for="cccd_input">Mã số / CCCD</label>
-          <input type="password" id="cccd_input" placeholder="Nhập mã số để tiếp tục..." autocomplete="new-password">
-        </div>
-        <button type="submit" id="btn-login" class="btn btn-primary">XÁC NHẬN →</button>
-      </form>
-      <div style="text-align:center;margin-top:16px;font-size:12px;color:#94a3b8;">🔒 Bảo mật thông tin — An toàn dữ liệu</div>
-    </div>
+      <div class="brand-content">
+        <div class="brand-kicker">DIGITAL WORKPLACE</div>
+        <h1>HỆ THỐNG ĐÁNH GIÁ<br>HIỆU QUẢ CÔNG VIỆC</h1>
+        <p class="brand-sub">Viên chức – Người lao động</p>
+        <div class="brand-rule"></div>
+        <ul class="brand-features"><li>Đánh giá hiệu quả công việc hằng tháng</li><li>Quản lý kết quả đánh giá theo đơn vị</li><li>Tổng hợp báo cáo và thống kê</li></ul>
+      </div>
+      <div class="brand-footer">Trường Dược · School of Pharmacy</div>
+    </section>
+    <main class="login-panel">
+      <div class="login-card">
+        <div class="login-eyebrow">CỔNG ĐÁNH GIÁ NỘI BỘ</div>
+        <h2 class="login-title">Đăng nhập</h2>
+        <p class="login-intro">Chào mừng đến với hệ thống đánh giá hiệu quả công việc.</p>
+        <form id="login-form" autocomplete="off" onsubmit="handleVerify(event)">
+          <div class="form-group">
+            <label for="cccd_input">Mã số nhân viên / CCCD</label>
+            <input type="password" id="cccd_input" placeholder="Nhập mã số để tiếp tục..." autocomplete="new-password">
+          </div>
+          <button type="submit" id="btn-login" class="btn btn-primary">ĐĂNG NHẬP →</button>
+        </form>
+        <div class="login-note"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><span>Tài khoản quản lý có thể được yêu cầu xác thực OTP qua email.</span></div>
+        <div class="login-footer">Giảng viên, nghiên cứu viên, trợ giảng<br>Hành chính, hỗ trợ, phục vụ · DGGV Login V2</div>
+      </div>
+    </main>
   </div>
 </div>
 
