@@ -888,7 +888,7 @@ function showError(err) { if (!err || !err.handled) alert('⚠️ ' + (err && er
 const API_REQUIRED = '2026.12.16';       // Code.gs phải có API_VERSION ≥ số này
 const isUser = u => !!u && typeof u === 'object' && typeof u.hoTen === 'string' && typeof u.role === 'string';
 const SHAPE = {
-  login:      d => !!d && (d.multiUnit ? Array.isArray(d.donViList) : d.otpRequired ? !!d.otpId : (!!d.token && isUser(d.user))),
+  login:      d => !!d && (d.mustChange ? true : d.multiUnit ? Array.isArray(d.donViList) : d.otpRequired ? !!d.otpId : (!!d.token && isUser(d.user))),
   verifyOtp:  d => !!d && !!d.token && isUser(d.user),
   switchUnit: d => !!d && !!d.token && isUser(d.user),
   resendOtp:  d => !!d && typeof d.expiresIn === 'number',
