@@ -386,6 +386,8 @@
     #login-page .login-title { color:#123d2d;font-size:clamp(32px,4vw,44px);font-weight:800;letter-spacing:-1px;margin-bottom:12px; }
     #login-page .login-intro { color:#586d62;font-size:14px;line-height:1.7;margin-bottom:34px; }
     #login-page .form-group label { color:#294a39;font-size:14px;margin-bottom:10px; }
+    #login-page #pw_input { border:1px solid #c5d8cc;border-radius:10px;min-height:56px;padding:14px 16px; }
+    #login-page #pw_input:focus { border-color:#087451;box-shadow:0 0 0 3px #08745120; }
     #login-page #cccd_input { border:1px solid #c5d8cc;border-radius:10px;min-height:56px;padding:14px 16px; }
     #login-page #cccd_input:focus,#otp-modal #otp-input:focus { border-color:#087451;box-shadow:0 0 0 3px #08745120; }
     #login-page #btn-login,#otp-modal #btn-otp-verify { background:#087451;border-radius:10px;min-height:54px;color:white; }
@@ -424,8 +426,13 @@
         <p class="login-intro">Chào mừng đến với hệ thống đánh giá hiệu quả công việc.</p>
         <form id="login-form" autocomplete="off" onsubmit="handleVerify(event)">
           <div class="form-group">
-            <label for="cccd_input">Mã số nhân viên</label>
-            <input type="password" id="cccd_input" placeholder="Nhập mã số để tiếp tục..." autocomplete="new-password">
+            <label for="cccd_input">Tên đăng nhập (mã số)</label>
+            <input type="text" id="cccd_input" placeholder="Nhập mã số..." autocomplete="username">
+          </div>
+          <div class="form-group">
+            <label for="pw_input">Mật khẩu</label>
+            <input type="password" id="pw_input" placeholder="Nhập mật khẩu..." autocomplete="current-password">
+            <div style="font-size:12px;color:#6b7c74;margin-top:6px;">Đăng nhập lần đầu: mật khẩu là mã số của Quý Thầy/Cô, hệ thống sẽ yêu cầu đổi mật khẩu.</div>
           </div>
           <button type="submit" id="btn-login" class="btn btn-primary">ĐĂNG NHẬP →</button>
         </form>
@@ -458,6 +465,7 @@
     <button class="nav-switch hidden" id="btn-switch-unit" onclick="showSwitchUnit()">🔄 Chuyển đơn vị</button>
     <nav class="sidebar-nav" id="sidebar-nav"></nav>
     <div class="sidebar-footer">
+      <button class="nav-logout" onclick="openChangePw()" style="margin-bottom:6px;"><span style="font-size:16px;">🔑</span> Đổi mật khẩu</button>
       <button class="nav-logout" onclick="logout()"><span style="font-size:16px;">⏻</span> Đăng xuất</button>
     </div>
   </aside>
@@ -758,7 +766,7 @@
 
     <footer>
       <p><b>PHIẾU TỰ ĐÁNH GIÁ HIỆU QUẢ CÔNG VIỆC TRỰC TUYẾN</b></p>
-      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.11.28b</span></p>
+      <p>© 2026 Phòng Tổ chức - Nhân sự · <span style="opacity:.6;">phiên bản 2026.12.16</span></p>
     </footer>
   </div>
 </div>
@@ -818,7 +826,7 @@ const PAGE_LABELS = {
   'page-hr-detail':    { title:'Chi tiết đơn vị', sub:'Danh sách VC-NLĐ theo đơn vị' }
 };
 
-const APP_VERSION = '2026.11.28b';
+const APP_VERSION = '2026.12.16';
 // Trình duyệt nội bộ của Zalo/Facebook/… chèn mã riêng vào trang và mã đó có thể báo lỗi (vd. "zaloJSV2" is not defined).
 // Đó không phải lỗi của ứng dụng nên không hiện banner.
 const FOREIGN_ERR = /zaloJSV|ZaloJS|WebViewJavascriptBridge|ReactNativeWebView|webkit\.messageHandlers|__gCrWeb|FBNavAll|^Script error\.?$/i;
@@ -877,7 +885,7 @@ function showError(err) { if (!err || !err.handled) alert('⚠️ ' + (err && er
 // ------------------------------------------------------------
 // Kiểm tra dữ liệu máy chủ trả về + phiên bản Apps Script
 // ------------------------------------------------------------
-const API_REQUIRED = '2026.11.28b';       // Code.gs phải có API_VERSION ≥ số này
+const API_REQUIRED = '2026.12.16';       // Code.gs phải có API_VERSION ≥ số này
 const isUser = u => !!u && typeof u === 'object' && typeof u.hoTen === 'string' && typeof u.role === 'string';
 const SHAPE = {
   login:      d => !!d && (d.multiUnit ? Array.isArray(d.donViList) : d.otpRequired ? !!d.otpId : (!!d.token && isUser(d.user))),
@@ -1165,14 +1173,71 @@ function getDeviceInfo() {
 async function handleVerify(ev) {
   if (ev) ev.preventDefault();
   const msnv = document.getElementById('cccd_input').value.trim();
+  const password = document.getElementById('pw_input').value;
   if (!msnv) return alert('Vui lòng nhập mã số!');
+  if (!password) return alert('Vui lòng nhập mật khẩu!');
   const btn = document.getElementById('btn-login');
   setBusy(btn, true, '⏳ Đang xác nhận...');
   try {
-    const res = await api('login', { msnv, device: await getDeviceInfo() });
-    if (res.multiUnit) { state.pendingMsnv = msnv; showUnitPicker(res); }
+    const res = await api('login', { msnv, password, device: await getDeviceInfo() });
+    if (res.mustChange) { showChangePw({ msnv, password, hoTen: res.hoTen, forced: true }); }
+    else if (res.multiUnit) { state.pendingMsnv = msnv; state.pendingPw = password; showUnitPicker(res); }
     else handleLoginResult(res);
   } catch (e) { showError(e); }
+  finally { setBusy(btn, false); }
+}
+
+
+// ============================================================
+// ĐỔI MẬT KHẨU
+// ============================================================
+const pwCtx = { msnv: '', password: '', forced: false };
+function showChangePw(o) {
+  Object.assign(pwCtx, o);
+  let modal = document.getElementById('pw-modal');
+  if (!modal) { modal = document.createElement('div'); modal.id = 'pw-modal'; modal.className = 'modal-backdrop'; document.body.appendChild(modal); }
+  modal.innerHTML = `<div class="modal-box">
+    <div style="font-size:40px;margin-bottom:10px;">🔑</div>
+    <h3 style="color:var(--navy);margin:0 0 6px;font-size:1.1rem;">${o.forced ? 'Đặt mật khẩu mới' : 'Đổi mật khẩu'}</h3>
+    <p style="color:var(--gray-600);font-size:13px;margin-bottom:14px;">${o.forced ? 'Đây là lần đăng nhập đầu hoặc mật khẩu vừa được đặt lại. Vui lòng đặt mật khẩu mới.' : ''}<br>Tối thiểu 8 ký tự, gồm cả chữ và số, không trùng mã số.</p>
+    ${o.forced ? '' : '<input id="pw-old" type="password" placeholder="Mật khẩu hiện tại" autocomplete="current-password" style="margin-bottom:10px;">'}
+    <input id="pw-new" type="password" placeholder="Mật khẩu mới" autocomplete="new-password" style="margin-bottom:10px;">
+    <input id="pw-new2" type="password" placeholder="Nhập lại mật khẩu mới" autocomplete="new-password" style="margin-bottom:6px;">
+    <div id="pw-status" class="status-msg"></div>
+    <button class="btn btn-primary" id="btn-pw-save" onclick="submitChangePw()">LƯU MẬT KHẨU →</button>
+    <button class="btn btn-gray" onclick="closeChangePw()">Hủy</button>
+  </div>`;
+  modal.classList.remove('hidden');
+  ['pw-old','pw-new','pw-new2'].forEach(id => { const e = document.getElementById(id); if (e) e.addEventListener('keydown', ev => { if (ev.key === 'Enter') submitChangePw(); }); });
+  setTimeout(() => (document.getElementById('pw-old') || document.getElementById('pw-new')).focus(), 50);
+}
+function closeChangePw() {
+  const m = document.getElementById('pw-modal'); if (m) m.classList.add('hidden');
+  pwCtx.password = '';
+}
+function openChangePw() { showChangePw({ msnv: (state.user && state.user.msnv) || '', password: '', forced: false }); }
+async function submitChangePw() {
+  const st = document.getElementById('pw-status'), btn = document.getElementById('btn-pw-save');
+  const oldEl = document.getElementById('pw-old');
+  const oldPw = oldEl ? oldEl.value : pwCtx.password;
+  const n1 = document.getElementById('pw-new').value, n2 = document.getElementById('pw-new2').value;
+  const fail = m => { st.className = 'status-msg error'; st.textContent = '⚠️ ' + m; };
+  if (!oldPw) return fail('Vui lòng nhập mật khẩu hiện tại.');
+  if (n1.length < 8) return fail('Mật khẩu mới phải có ít nhất 8 ký tự.');
+  if (!/[A-Za-z]/.test(n1) || !/\d/.test(n1)) return fail('Mật khẩu mới phải có cả chữ và số.');
+  if (n1 !== n2) return fail('Hai lần nhập mật khẩu mới chưa khớp.');
+  setBusy(btn, true, '⏳ Đang lưu...');
+  try {
+    await api('changePassword', { msnv: pwCtx.msnv, password: oldPw, newPassword: n1, device: await getDeviceInfo() });
+    const forced = pwCtx.forced, msnv = pwCtx.msnv;
+    closeChangePw();
+    if (forced) {
+      document.getElementById('cccd_input').value = msnv;
+      document.getElementById('pw_input').value = n1;
+      alert('✅ Đã đổi mật khẩu. Hệ thống sẽ đăng nhập lại cho Quý Thầy/Cô.');
+      await handleVerify();
+    } else alert('✅ Đã đổi mật khẩu.');
+  } catch (e) { if (!e.handled) fail(e.message); }
   finally { setBusy(btn, false); }
 }
 
@@ -1203,14 +1268,14 @@ function showUnitPicker(res) {
 function closeUnitPicker() {
   const m = document.getElementById('unit-picker-modal');
   if (m) m.classList.add('hidden');
-  state.pendingMsnv = null;
+  state.pendingMsnv = null; state.pendingPw = null;
 }
 async function confirmUnitPick() {
   const idx = document.getElementById('unit-picker-select').value;
   const btn = document.getElementById('btn-unit-pick');
   setBusy(btn, true, '⏳ Đang xác nhận...');
   try {
-    const res = await api('login', { msnv: state.pendingMsnv, unitIndex: Number(idx), device: await getDeviceInfo() });
+    const res = await api('login', { msnv: state.pendingMsnv, password: state.pendingPw, unitIndex: Number(idx), device: await getDeviceInfo() });
     closeUnitPicker();
     handleLoginResult(res);
   } catch (e) { showError(e); setBusy(btn, false); }
@@ -1381,6 +1446,8 @@ function finishLogin(res) {
     throw new Error('Máy chủ trả về dữ liệu đăng nhập không đầy đủ. Vui lòng tải lại trang (Ctrl+F5) và đăng nhập lại.');
   saveSession(res);
   document.getElementById('cccd_input').value = '';
+  document.getElementById('pw_input').value = '';
+  state.pendingPw = null;
   enterApp();
 }
 
@@ -2401,6 +2468,7 @@ function renderStaffAdmin() {
     const mine = String(r.msnv).replace(/^0+/, '').toUpperCase() === String(staffAdmin.self).replace(/^0+/, '').toUpperCase();
     const acts = `<button class="btn btn-gray btn-xs" onclick="openStaffForm(${k})" title="Sửa">✏️ Sửa</button>` +
       (protectedRow || mine ? '' :
+        `<button class="btn btn-gray btn-xs" onclick="resetStaffPw(${k})" title="Đặt lại mật khẩu về mặc định">🔑 Đặt lại MK</button>` +
         `<button class="btn btn-gray btn-xs" onclick="toggleStaffLock(${k})">${r.khoa ? '🔓 Mở khóa' : '🔒 Khóa'}</button>` +
         `<button class="btn btn-danger btn-xs" onclick="deleteStaff(${k})" title="Xóa">🗑</button>`);
     return `<tr class="${r.khoa ? 'is-locked' : ''}">
@@ -2496,6 +2564,16 @@ async function saveStaffForm() {
     s.className = 'status-msg ready'; s.textContent = '✅ Đã lưu ' + args.hoTen + ' (' + args.msnv + ').';
   } catch (e) { if (!e.handled) fail(e.message); }
   finally { setBusy(btn, false); }
+}
+
+async function resetStaffPw(k) {
+  const r = staffAdmin.rows[k];
+  if (!confirm(`Đặt lại mật khẩu của ${r.hoTen} (${r.msnv}) về mặc định (= mã số)?\n\nNgười này sẽ phải đặt mật khẩu mới ở lần đăng nhập kế tiếp.`)) return;
+  try {
+    await api('resetPassword', { msnv: r.msnv, donVi: r.donVi, loaiPhieu: r.loaiPhieu, row: r.row });
+    const s = document.getElementById('staff-status');
+    s.className = 'status-msg ready'; s.textContent = '🔑 Đã đặt lại mật khẩu cho ' + r.hoTen + '.';
+  } catch (e) { showError(e); }
 }
 
 async function toggleStaffLock(k) {
