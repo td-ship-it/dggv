@@ -22,7 +22,7 @@
  * ============================================================
  */
 
-const API_VERSION   = "2026.11.28b";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
+const API_VERSION   = "2026.12.16";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
 const SHEET_NHANSU  = "DanhSachNhanSu";
 const SHEET_DANHGIA = "DuLieuDanhGia";
 const SHEET_LOGIN   = "LichSuDangNhap";
@@ -93,6 +93,7 @@ const REPORT_HEADERS = [
 // auth: null = không cần đăng nhập | "any" = mọi vai trò | "manager" | "hr" | "grader" (Trưởng đơn vị hoặc HR)
 const ROUTES = {
   login:                    { auth: null,      fn: login_ },
+  changePassword:           { auth: null,      fn: changePassword_ },
   verifyOtp:                { auth: null,      fn: verifyOtp_ },
   resendOtp:                { auth: null,      fn: resendOtp_ },
   switchUnit:               { auth: "any",     fn: switchUnit_ },
@@ -109,7 +110,8 @@ const ROUTES = {
   listStaffAdmin:           { auth: "hr",      fn: listStaffAdmin_ },
   saveStaffAdmin:           { auth: "hr",      fn: saveStaffAdmin_ },
   setStaffLock:             { auth: "hr",      fn: setStaffLock_ },
-  deleteStaffAdmin:         { auth: "hr",      fn: deleteStaffAdmin_ }
+  deleteStaffAdmin:         { auth: "hr",      fn: deleteStaffAdmin_ },
+  resetPassword:            { auth: "hr",      fn: resetPassword_ }
 };
 
 // ============================================================
@@ -157,20 +159,36 @@ function doPost(e) {
 // ============================================================
 function login_(args, _user, req) {
   const msnv = str_(args.msnv);
+  const pw   = pwArg_(args.password);
   const ctx  = clientCtx_(req, args);
   if (!msnv) throw appError_("Vui lòng nhập mã số", "BAD_INPUT");
+  if (!pw)   throw appError_("Vui lòng nhập mật khẩu", "BAD_INPUT");
   checkRateLimit_(ctx.ip);
+  checkPwLock_(msnv);
 
   const allMatches = findStaff_(msnv, true);
+  const BAD = "Mã số hoặc mật khẩu không đúng.";
+  if (!allMatches.length) {
+    registerFail_(ctx.ip);
+    logLogin_(ctx, { msnv: msnv, hoTen: "(Không tìm thấy)", donVi: "(Không tìm thấy)", role: "" }, "❌ Sai mã số");
+    throw appError_(BAD, "BAD_CREDENTIALS");
+  }
+  const pwState = checkPassword_(msnv, pw);
+  if (!pwState.ok) {
+    registerFail_(ctx.ip);
+    registerPwFail_(msnv);
+    logLogin_(ctx, { msnv: msnv, hoTen: allMatches[0].hoTen, donVi: allMatches[0].donVi, role: allMatches[0].role }, "❌ Sai mật khẩu");
+    throw appError_(BAD, "BAD_CREDENTIALS");
+  }
+  clearPwFail_(msnv);
   const matches = allMatches.filter(m => !m.locked);
-  if (!matches.length && allMatches.length) {
+  if (!matches.length) {
     logLogin_(ctx, { msnv: msnv, hoTen: allMatches[0].hoTen, donVi: allMatches[0].donVi, role: allMatches[0].role }, "⛔ Tài khoản bị khóa");
     throw appError_("Tài khoản của Quý Thầy/Cô đang bị khóa. Vui lòng liên hệ Phòng Tổ chức cán bộ.", "LOCKED");
   }
-  if (!matches.length) {
-    registerFail_(ctx.ip);
-    logLogin_(ctx, { msnv: msnv, hoTen: "(Không tìm thấy)", donVi: "(Không tìm thấy)", role: "" }, "❌ Sai mã số");
-    throw appError_("Mã số không tồn tại!", "NOT_FOUND");
+  if (pwState.mustChange) {
+    logLogin_(ctx, { msnv: msnv, hoTen: matches[0].hoTen, donVi: matches[0].donVi, role: matches[0].role }, "🔑 Yêu cầu đổi mật khẩu");
+    return { mustChange: true, hoTen: matches[0].hoTen };
   }
 
   let chosen;
@@ -222,6 +240,102 @@ function login_(args, _user, req) {
     multiUnit: false, otpRequired: true, otpId: otpId,
     maskedEmail: maskEmail_(email), expiresIn: OTP_TTL_SEC, resendAfter: OTP_RESEND_COOLDOWN
   };
+}
+
+// ============================================================
+// MẬT KHẨU
+//  - Tên đăng nhập = mã số (CCCD). Chưa có dòng trong sheet TaiKhoan => mật khẩu mặc định = chính mã số,
+//    và bắt buộc đổi ở lần đăng nhập đầu.
+//  - Sheet TaiKhoan chỉ lưu MUỐI + HMAC (khóa bí mật nằm trong Script Properties), không lưu mật khẩu chữ.
+//  - Sai 5 lần liên tiếp theo mã số => khóa 15 phút.
+// ============================================================
+const SHEET_TAIKHOAN = "TaiKhoan";
+const PW_MAX_FAIL = 5;
+function pwArg_(v) { return (v === null || v === undefined) ? "" : String(v); }
+function pwHash_(id, salt, pw) { return sign_("pw:" + id + ":" + salt + ":" + pw); }
+function pwSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_TAIKHOAN);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_TAIKHOAN);
+    sh.getRange(1, 1, 1, 4).setValues([["MSNV", "Muoi", "MatKhauHash", "NgayDoi"]]).setFontWeight("bold");
+    sh.getRange("A:A").setNumberFormat("@");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function pwFindRow_(sh, id) {
+  const last = sh.getLastRow();
+  if (last < 2) return 0;
+  const col = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (let i = 0; i < col.length; i++) if (normalizeId_(col[i][0]) === id) return i + 2;
+  return 0;
+}
+// => { ok, mustChange }
+function checkPassword_(msnv, pw) {
+  const id = normalizeId_(msnv);
+  const sh = getSheet_(SHEET_TAIKHOAN, true);
+  const row = sh ? pwFindRow_(sh, id) : 0;
+  if (!row) return { ok: id !== "" && normalizeId_(pw) === id, mustChange: true };
+  const r = sh.getRange(row, 1, 1, 3).getValues()[0];
+  return { ok: pwHash_(id, str_(r[1]), pw) === str_(r[2]), mustChange: false };
+}
+function checkPwLock_(msnv) {
+  const n = Number(CacheService.getScriptCache().get("pwfail_" + normalizeId_(msnv)) || 0);
+  if (n >= PW_MAX_FAIL) throw appError_("Tài khoản bị tạm khóa do nhập sai mật khẩu nhiều lần. Vui lòng thử lại sau 15 phút.", "RATE_LIMIT");
+}
+function registerPwFail_(msnv) {
+  const c = CacheService.getScriptCache(), k = "pwfail_" + normalizeId_(msnv);
+  c.put(k, String(Number(c.get(k) || 0) + 1), LOGIN_BLOCK_SEC);
+}
+function clearPwFail_(msnv) { CacheService.getScriptCache().remove("pwfail_" + normalizeId_(msnv)); }
+
+function changePassword_(args, _user, req) {
+  const msnv = str_(args.msnv), id = normalizeId_(msnv);
+  const oldPw = pwArg_(args.password), newPw = pwArg_(args.newPassword);
+  const ctx = clientCtx_(req, args);
+  if (!id || !oldPw) throw appError_("Thiếu thông tin", "BAD_INPUT");
+  checkRateLimit_(ctx.ip);
+  checkPwLock_(msnv);
+  const m = findStaff_(msnv, true);
+  const st = m.length ? checkPassword_(msnv, oldPw) : { ok: false };
+  if (!st.ok) {
+    registerFail_(ctx.ip); registerPwFail_(msnv);
+    throw appError_("Mật khẩu hiện tại không đúng.", "BAD_CREDENTIALS");
+  }
+  if (newPw.length < 8) throw appError_("Mật khẩu mới phải có ít nhất 8 ký tự.", "BAD_INPUT");
+  if (newPw.length > 64) throw appError_("Mật khẩu mới tối đa 64 ký tự.", "BAD_INPUT");
+  if (!/[A-Za-z]/.test(newPw) || !/\d/.test(newPw)) throw appError_("Mật khẩu mới phải có cả chữ và số.", "BAD_INPUT");
+  if (normalizeId_(newPw) === id) throw appError_("Mật khẩu mới không được trùng mã số.", "BAD_INPUT");
+  if (newPw === oldPw) throw appError_("Mật khẩu mới phải khác mật khẩu hiện tại.", "BAD_INPUT");
+  withLock_(() => {
+    const sh = pwSheet_();
+    const salt = Utilities.getUuid().replace(/-/g, "");
+    let row = pwFindRow_(sh, id);
+    if (!row) { row = sh.getLastRow() + 1; sh.getRange(row, 1).setNumberFormat("@"); }
+    sh.getRange(row, 1, 1, 4).setValues([[msnv, salt, pwHash_(id, salt, newPw), new Date()]]);
+    SpreadsheetApp.flush();
+  });
+  clearPwFail_(msnv);
+  logLogin_(ctx, { msnv: msnv, hoTen: m[0].hoTen, donVi: m[0].donVi, role: m[0].role }, "🔑 Đã đổi mật khẩu");
+  return { changed: true };
+}
+
+// HR đặt lại mật khẩu về mặc định (= mã số) cho nhân sự trong phạm vi quản lý; người đó phải đổi lại khi đăng nhập
+function resetPassword_(args, user) {
+  return withLock_(() => {
+    const sheet = getSheet_(SHEET_NHANSU);
+    const c = ensureStaffCols_(sheet);
+    const f = findStaffRow_(sheet, c, user, args);
+    const it = staffRowObj_(f.r, c, f.row);
+    const id = normalizeId_(it.msnv);
+    const sh = getSheet_(SHEET_TAIKHOAN, true);
+    const row = sh ? pwFindRow_(sh, id) : 0;
+    if (row) sh.deleteRow(row);
+    clearPwFail_(it.msnv);
+    logStaff_(user, "Đặt lại mật khẩu", it, "");
+    return { item: it };
+  });
 }
 
 function verifyOtp_(args, _user, req) {
