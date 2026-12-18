@@ -270,10 +270,20 @@
     .btn-sm { display:inline-block; width:auto; padding:8px 14px; min-height:36px; font-size:13px; }
     .btn-xs { display:inline-block; width:auto; padding:4px 9px; min-height:28px; font-size:12px; border-radius:6px; margin:0 2px; }
     .btn-xs + .btn-xs { margin-top:0; }
-    .staff-tbl th, .staff-tbl td { padding:8px 8px; font-size:12.5px; text-align:left; vertical-align:middle; white-space:nowrap; }
-    .staff-tbl td.wrap { white-space:normal; min-width:110px; }
-    .staff-tbl td.mail { white-space:normal; word-break:break-all; min-width:130px; max-width:200px; }
-    .staff-tbl th:last-child, .staff-tbl td:last-child { position:sticky; right:0; background:#fff; box-shadow:-8px 0 8px -8px rgba(15,37,87,.18); text-align:right; }
+    .page-content:has(#page-hr-staff.active) { max-width: 1760px; }
+    .staff-tbl { width:100%; border-collapse:separate; border-spacing:0; }
+    .staff-tbl th, .staff-tbl td { padding:12px 10px; font-size:13px; text-align:left; vertical-align:middle; white-space:nowrap; border-bottom:1px solid #e8edf3; }
+    .staff-tbl thead th { font-size:12px; letter-spacing:.3px; text-transform:uppercase; color:#475569; background:#f8fafc; border-bottom:2px solid #dbe3ec; position:sticky; top:0; z-index:2; }
+    .staff-tbl tbody tr:hover td { background:#f8fbff; }
+    .staff-tbl td.wrap { white-space:normal; min-width:130px; line-height:1.35; }
+    .staff-tbl td.name { white-space:normal; min-width:170px; line-height:1.35; }
+    .staff-tbl td.mail { white-space:normal; word-break:break-all; min-width:170px; max-width:240px; }
+    .staff-tbl .acts .btn { margin:0 !important; }
+    .staff-tbl td.cham { min-width:150px; }
+    .staff-tbl .acts { display:inline-flex; gap:6px; justify-content:flex-end; }
+    .btn-ic { display:inline-flex; align-items:center; justify-content:center; width:34px; height:32px; padding:0; margin:0; border-radius:8px; font-size:15px; line-height:1; min-height:0; }
+    .staff-tbl th:last-child, .staff-tbl td:last-child { text-align:right; }
+    @media (max-width:1500px) { .staff-tbl th:last-child, .staff-tbl td:last-child { position:sticky; right:0; background:#fff; box-shadow:-8px 0 8px -8px rgba(15,37,87,.18); } }
     .staff-tbl thead th:last-child { background:var(--gray-50, #f8fafc); }
     .staff-tbl tr.is-locked td:last-child { background:#f1f5f9 !important; }
     .staff-tbl tr.is-locked td { background:#f1f5f9 !important; color:var(--gray-400); }
@@ -605,8 +615,8 @@
           <div id="staff-status" class="status-msg"></div>
           <div class="table-wrap">
             <table class="staff-tbl">
-              <thead><tr><th>STT</th><th>Mã số</th><th>Họ và tên</th><th>Chức danh</th><th>Vai trò</th><th>Loại phiếu</th><th>Email</th><th>Người chấm</th><th>Thao tác</th></tr></thead>
-              <tbody id="staff-admin-body"><tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">Đang tải…</td></tr></tbody>
+              <thead><tr><th>STT</th><th>Mã số</th><th>Họ và tên</th><th>Đơn vị</th><th>Chức danh</th><th>Vai trò</th><th>Loại phiếu</th><th>Email</th><th>Người chấm</th><th style="text-align:right;">Thao tác</th></tr></thead>
+              <tbody id="staff-admin-body"><tr><td colspan="10" class="muted-sm" style="text-align:center;padding:20px;">Đang tải…</td></tr></tbody>
             </table>
           </div>
           <div class="muted-sm" id="staff-count" style="margin-top:8px;"></div>
@@ -2423,7 +2433,7 @@ const staffAdmin = { rows: [], donVi: '', donViLon: '', donViOptions: [], donViL
 async function loadStaffAdmin() {
   const st = document.getElementById('staff-status');
   const body = document.getElementById('staff-admin-body');
-  body.innerHTML = '<tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">⏳ Đang tải…</td></tr>';
+  body.innerHTML = '<tr><td colspan="10" class="muted-sm" style="text-align:center;padding:20px;">⏳ Đang tải…</td></tr>';
   st.className = 'status-msg'; st.textContent = '';
   try {
     const res = await api('listStaffAdmin', {});
@@ -2439,7 +2449,7 @@ async function loadStaffAdmin() {
     uf.classList.toggle('hidden', !multi);
     renderStaffAdmin();
   } catch (e) {
-    body.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--danger);">⚠️ ${esc(e.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--danger);">⚠️ ${esc(e.message)}</td></tr>`;
   }
 }
 
@@ -2466,19 +2476,19 @@ function renderStaffAdmin() {
     const k = staffAdmin.rows.indexOf(r);
     const protectedRow = r.vaiTro === 'hr';
     const mine = String(r.msnv).replace(/^0+/, '').toUpperCase() === String(staffAdmin.self).replace(/^0+/, '').toUpperCase();
-    const acts = `<button class="btn btn-gray btn-xs" onclick="openStaffForm(${k})" title="Sửa">✏️ Sửa</button>` +
+    const acts = '<div class="acts">' + `<button class="btn btn-gray btn-ic" onclick="openStaffForm(${k})" title="Sửa" aria-label="Sửa">✏️</button>` +
       (protectedRow || mine ? '' :
-        `<button class="btn btn-gray btn-xs" onclick="resetStaffPw(${k})" title="Đặt lại mật khẩu về mặc định">🔑 Đặt lại MK</button>` +
-        `<button class="btn btn-gray btn-xs" onclick="toggleStaffLock(${k})">${r.khoa ? '🔓 Mở khóa' : '🔒 Khóa'}</button>` +
-        `<button class="btn btn-danger btn-xs" onclick="deleteStaff(${k})" title="Xóa">🗑</button>`);
+        `<button class="btn btn-gray btn-ic" onclick="resetStaffPw(${k})" title="Đặt lại mật khẩu về mặc định (= mã số)" aria-label="Đặt lại mật khẩu">🔑</button>` +
+        `<button class="btn btn-gray btn-ic" onclick="toggleStaffLock(${k})" title="${r.khoa ? 'Mở khóa' : 'Khóa'}" aria-label="${r.khoa ? 'Mở khóa' : 'Khóa'}">${r.khoa ? '🔓' : '🔒'}</button>` +
+        `<button class="btn btn-danger btn-ic" onclick="deleteStaff(${k})" title="Xóa" aria-label="Xóa">🗑</button>`) + '</div>';
     return `<tr class="${r.khoa ? 'is-locked' : ''}">
-      <td>${i + 1}</td><td class="msnv">${esc(r.msnv)}</td><td class="wrap"><b>${esc(r.hoTen)}</b>${staffAdmin.donViOptions.length > 1 ? `<div class="muted-sm">${esc(r.donVi)}</div>` : ''}${r.khoa ? '<div><span class="lock-tag">🔒 Đã khóa</span></div>' : ''}</td>
-      <td class="wrap">${esc(r.chucDanh)}</td><td>${staffRoleTag(r)}</td>
+      <td>${i + 1}</td><td class="msnv">${esc(r.msnv)}</td><td class="name"><b>${esc(r.hoTen)}</b>${r.khoa ? '<div><span class="lock-tag">🔒 Đã khóa</span></div>' : ''}</td>
+      <td class="wrap">${esc(r.donVi)}</td><td class="wrap">${esc(r.chucDanh)}</td><td>${staffRoleTag(r)}</td>
       <td><span class="loai-tag ${r.loaiPhieu === 'GV' ? 'gv' : 'htpv'}" style="margin:0;">${esc(r.loaiPhieu)}</span></td>
       <td class="mail">${esc(r.email)}</td>
-      <td>${r.nguoiCham ? `<span class="msnv">${esc(r.nguoiCham)}</span>${r.donViCham ? `<div class="muted-sm">${esc(r.donViCham)}</div>` : ''}` : '<span class="muted-sm">—</span>'}</td>
+      <td class="cham">${r.nguoiCham ? `<span class="msnv">${esc(r.nguoiCham)}</span>${r.donViCham ? `<div class="muted-sm">${esc(r.donViCham)}</div>` : ''}` : '<span class="muted-sm">—</span>'}</td>
       <td>${acts}</td></tr>`;
-  }).join('') : '<tr><td colspan="9" class="muted-sm" style="text-align:center;padding:20px;">Không có nhân sự phù hợp.</td></tr>';
+  }).join('') : '<tr><td colspan="10" class="muted-sm" style="text-align:center;padding:20px;">Không có nhân sự phù hợp.</td></tr>';
   const locked = staffAdmin.rows.filter(r => r.khoa).length;
   document.getElementById('staff-count').textContent =
     `Hiển thị ${rows.length}/${staffAdmin.rows.length} dòng` + (locked ? ` · ${locked} dòng đã khóa` : '');
