@@ -22,7 +22,7 @@
  * ============================================================
  */
 
-const API_VERSION   = "2026.12.19";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
+const API_VERSION   = "2026.12.25";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
 const SHEET_NHANSU  = "DanhSachNhanSu";
 const SHEET_DANHGIA = "DuLieuDanhGia";
 const SHEET_LOGIN   = "LichSuDangNhap";
@@ -169,7 +169,7 @@ function login_(args, _user, req) {
   const allMatches = findStaff_(msnv, true);
   const BAD = "Mã số hoặc mật khẩu không đúng.";
   if (!allMatches.length) {
-    registerFail_(ctx.ip);
+    registerPwFail_(msnv);
     logLogin_(ctx, { msnv: msnv, hoTen: "(Không tìm thấy)", donVi: "(Không tìm thấy)", role: "" }, "❌ Sai mã số");
     throw appError_(BAD, "BAD_CREDENTIALS");
   }
@@ -456,13 +456,17 @@ function findStaff_(msnv, withLocked) {
   return withLocked ? out : out.filter(m => !m.locked);
 }
 
+// Không còn giới hạn theo IP: cả trường dùng chung 1 IP công cộng nên một người sai sẽ chặn tất cả.
+// Chống dò mật khẩu bằng khóa theo MÃ SỐ (checkPwLock_ / registerPwFail_: sai 5 lần => khóa 15 phút riêng mã số đó).
 function checkRateLimit_(ip) {
+  return;
   if (!ip) return;
   const n = Number(CacheService.getScriptCache().get("loginfail_" + ip) || 0);
   if (n >= LOGIN_MAX_FAIL)
     throw appError_("Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.", "RATE_LIMIT");
 }
 function registerFail_(ip) {
+  return;
   if (!ip) return;
   const cache = CacheService.getScriptCache();
   const key = "loginfail_" + ip;
@@ -2392,4 +2396,14 @@ function checkMissingEmails() {
   }
   notify_(missing.length ? "⚠️ " + missing.length + " người chưa có email hợp lệ:\n" + missing.join("\n")
                          : "✅ Tất cả Trưởng đơn vị / HR đều đã có email.");
+}
+
+
+/** CHẠY TAY 1 LẦN trong trình soạn thảo Apps Script để gỡ chặn ngay (xóa bộ đếm sai theo IP cũ).
+ *  Có thể thêm IP khác vào danh sách. Không phải route API. */
+function unblockLogin() {
+  const cache = CacheService.getScriptCache();
+  const ips = ["103.180.97.246", "103.180.96.2"];
+  cache.removeAll(ips.map(ip => "loginfail_" + ip));
+  Logger.log("Đã gỡ chặn IP: " + ips.join(", "));
 }
