@@ -22,7 +22,7 @@
  * ============================================================
  */
 
-const API_VERSION   = "2026.12.16";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
+const API_VERSION   = "2026.12.19";   // giao diện so khớp số này để báo khi Apps Script chưa cập nhật
 const SHEET_NHANSU  = "DanhSachNhanSu";
 const SHEET_DANHGIA = "DuLieuDanhGia";
 const SHEET_LOGIN   = "LichSuDangNhap";
@@ -211,74 +211,46 @@ function login_(args, _user, req) {
   const user = { msnv: chosen.msnv, hoTen: chosen.hoTen, donVi: chosen.donVi, role: chosen.role, loaiPhieu: chosen.loaiPhieu };
   const units = unitList_(matches);
 
-  // Người có vai trò Trưởng đơn vị / HR ở BẤT KỲ đơn vị nào đều phải qua OTP,
-  // kể cả khi đang chọn vai trò VC-NLĐ.
-  const privileged = matches.some(m => PRIVILEGED_ROLES.indexOf(m.role) >= 0);
-  if (!privileged) {
-    logLogin_(ctx, user, "✅ Thành công");
-    return { multiUnit: false, token: signToken_(user, false), user: user, units: units };
-  }
-
-  const email = chosen.email || (matches.find(m => isEmail_(m.email)) || {}).email || "";
-  if (!isEmail_(email)) {
-    logLogin_(ctx, user, "⛔ Chưa có email nhận OTP");
-    throw appError_("Tài khoản của Quý Thầy/Cô chưa được khai báo email để nhận mã OTP. " +
-                    "Vui lòng liên hệ Phòng Tổ chức cán bộ để bổ sung.", "NO_EMAIL");
-  }
-
-  checkOtpQuota_(user.msnv);
-  const otpId = Utilities.getUuid().replace(/-/g, "");
-  const code  = newOtpCode_();
-  sendOtpEmail_(email, user, code, ctx);
-  putOtp_(otpId, {
-    user: user, units: units, email: email, hash: otpHash_(otpId, code),
-    exp: nowSec_() + OTP_TTL_SEC, sentAt: nowSec_(), attempts: 0, resends: 0, ip: ctx.ip
-  });
-  logLogin_(ctx, user, "📧 Đã gửi OTP", "Gửi tới " + maskEmail_(email), otpId);
-
-  return {
-    multiUnit: false, otpRequired: true, otpId: otpId,
-    maskedEmail: maskEmail_(email), expiresIn: OTP_TTL_SEC, resendAfter: OTP_RESEND_COOLDOWN
-  };
+  // Đã xác thực bằng mật khẩu => không còn bước OTP email (cờ mfa luôn = true để mọi vai trò dùng chung token).
+  logLogin_(ctx, user, "✅ Thành công");
+  return { multiUnit: false, token: signToken_(user, true), user: user, units: units };
 }
 
 // ============================================================
 // MẬT KHẨU
-//  - Tên đăng nhập = mã số (CCCD). Chưa có dòng trong sheet TaiKhoan => mật khẩu mặc định = chính mã số,
+//  - Tên đăng nhập = mã số (MSNV). Chưa có mật khẩu riêng => mật khẩu mặc định = chính mã số,
 //    và bắt buộc đổi ở lần đăng nhập đầu.
-//  - Sheet TaiKhoan chỉ lưu MUỐI + HMAC (khóa bí mật nằm trong Script Properties), không lưu mật khẩu chữ.
+//  - Mật khẩu mới lưu ngay trong DanhSachNhanSu, 2 cột MatKhauHash + Muoi (tự thêm), ở MỌI dòng của cùng một MSNV.
+//    Chỉ lưu MUỐI + HMAC (khóa bí mật nằm trong Script Properties), không lưu mật khẩu chữ.
 //  - Sai 5 lần liên tiếp theo mã số => khóa 15 phút.
 // ============================================================
-const SHEET_TAIKHOAN = "TaiKhoan";
 const PW_MAX_FAIL = 5;
 function pwArg_(v) { return (v === null || v === undefined) ? "" : String(v); }
-function pwHash_(id, salt, pw) { return sign_("pw:" + id + ":" + salt + ":" + pw); }
-function pwSheet_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(SHEET_TAIKHOAN);
-  if (!sh) {
-    sh = ss.insertSheet(SHEET_TAIKHOAN);
-    sh.getRange(1, 1, 1, 4).setValues([["MSNV", "Muoi", "MatKhauHash", "NgayDoi"]]).setFontWeight("bold");
-    sh.getRange("A:A").setNumberFormat("@");
-    sh.setFrozenRows(1);
-  }
-  return sh;
+function pwHash_(salt, pw) { return sign_("pw:" + salt + ":" + pw); }
+function pwCols_(sheet) {
+  const n = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(normHeader_);
+  return {
+    msnv: n.indexOf("MSNV"),
+    hash: n.findIndex(x => /^MAT ?KHAU ?HASH$/.test(x)),
+    salt: n.findIndex(x => /^MUOI$/.test(x))
+  };
 }
-function pwFindRow_(sh, id) {
-  const last = sh.getLastRow();
-  if (last < 2) return 0;
-  const col = sh.getRange(2, 1, last - 1, 1).getValues();
-  for (let i = 0; i < col.length; i++) if (normalizeId_(col[i][0]) === id) return i + 2;
-  return 0;
+// Các dòng của một MSNV: [{row, r}]
+function pwRows_(sheet, msnvCol, id) {
+  if (msnvCol < 0 || !id) return [];
+  const width = sheet.getLastColumn();
+  return readRows_(sheet, findRows_(sheet, msnvCol, id, false), width)
+    .filter(x => normalizeId_(x.r[msnvCol]) === id);
 }
 // => { ok, mustChange }
 function checkPassword_(msnv, pw) {
   const id = normalizeId_(msnv);
-  const sh = getSheet_(SHEET_TAIKHOAN, true);
-  const row = sh ? pwFindRow_(sh, id) : 0;
-  if (!row) return { ok: id !== "" && normalizeId_(pw) === id, mustChange: true };
-  const r = sh.getRange(row, 1, 1, 3).getValues()[0];
-  return { ok: pwHash_(id, str_(r[1]), pw) === str_(r[2]), mustChange: false };
+  const sheet = getSheet_(SHEET_NHANSU);
+  const c = pwCols_(sheet);
+  const hit = (c.hash < 0 || c.salt < 0) ? null :
+    pwRows_(sheet, c.msnv, id).find(x => str_(x.r[c.hash]) && str_(x.r[c.salt]));
+  if (!hit) return { ok: id !== "" && normalizeId_(pw) === id, mustChange: true };
+  return { ok: pwHash_(str_(hit.r[c.salt]), pw) === str_(hit.r[c.hash]), mustChange: false };
 }
 function checkPwLock_(msnv) {
   const n = Number(CacheService.getScriptCache().get("pwfail_" + normalizeId_(msnv)) || 0);
@@ -309,16 +281,30 @@ function changePassword_(args, _user, req) {
   if (normalizeId_(newPw) === id) throw appError_("Mật khẩu mới không được trùng mã số.", "BAD_INPUT");
   if (newPw === oldPw) throw appError_("Mật khẩu mới phải khác mật khẩu hiện tại.", "BAD_INPUT");
   withLock_(() => {
-    const sh = pwSheet_();
+    const sheet = getSheet_(SHEET_NHANSU);
+    ensureStaffCols_(sheet);
+    ensurePwCols_(sheet);
+    const c = pwCols_(sheet);
     const salt = Utilities.getUuid().replace(/-/g, "");
-    let row = pwFindRow_(sh, id);
-    if (!row) { row = sh.getLastRow() + 1; sh.getRange(row, 1).setNumberFormat("@"); }
-    sh.getRange(row, 1, 1, 4).setValues([[msnv, salt, pwHash_(id, salt, newPw), new Date()]]);
+    const hash = pwHash_(salt, newPw);
+    pwRows_(sheet, c.msnv, id).forEach(x => {
+      sheet.getRange(x.row, c.hash + 1).setValue(hash);
+      sheet.getRange(x.row, c.salt + 1).setValue(salt);
+    });
     SpreadsheetApp.flush();
   });
   clearPwFail_(msnv);
   logLogin_(ctx, { msnv: msnv, hoTen: m[0].hoTen, donVi: m[0].donVi, role: m[0].role }, "🔑 Đã đổi mật khẩu");
   return { changed: true };
+}
+function ensurePwCols_(sheet) {
+  [["hash", "MatKhauHash"], ["salt", "Muoi"]].forEach(p => {
+    if (pwCols_(sheet)[p[0]] < 0) {
+      const w = sheet.getLastColumn();
+      ensureSize_(sheet, 0, w + 1);
+      sheet.getRange(1, w + 1).setValue(p[1]).setFontWeight("bold");
+    }
+  });
 }
 
 // HR đặt lại mật khẩu về mặc định (= mã số) cho nhân sự trong phạm vi quản lý; người đó phải đổi lại khi đăng nhập
@@ -329,9 +315,13 @@ function resetPassword_(args, user) {
     const f = findStaffRow_(sheet, c, user, args);
     const it = staffRowObj_(f.r, c, f.row);
     const id = normalizeId_(it.msnv);
-    const sh = getSheet_(SHEET_TAIKHOAN, true);
-    const row = sh ? pwFindRow_(sh, id) : 0;
-    if (row) sh.deleteRow(row);
+    const pc = pwCols_(sheet);
+    if (pc.hash >= 0 && pc.salt >= 0) {
+      pwRows_(sheet, pc.msnv, id).forEach(x => {
+        sheet.getRange(x.row, pc.hash + 1).clearContent();
+        sheet.getRange(x.row, pc.salt + 1).clearContent();
+      });
+    }
     clearPwFail_(it.msnv);
     logStaff_(user, "Đặt lại mật khẩu", it, "");
     return { item: it };
@@ -425,9 +415,7 @@ function switchUnit_(args, user, req) {
   const matches = findStaff_(user.msnv);
   const target = matches.find(m => m.donVi === donVi && (!role || m.role === role) && (!loai || m.loaiPhieu === loai));
   if (!target) throw appError_("Không tìm thấy đơn vị này trong danh sách của Quý Thầy/Cô", "BAD_INPUT");
-  const mfa = user.mfa === 1;
-  if (PRIVILEGED_ROLES.indexOf(target.role) >= 0 && !mfa)
-    throw appError_("Vui lòng đăng nhập lại để xác thực OTP cho vai trò này", "AUTH");
+  const mfa = true;   // đã xác thực bằng mật khẩu
 
   const next = { msnv: target.msnv, hoTen: target.hoTen, donVi: target.donVi, role: target.role, loaiPhieu: target.loaiPhieu };
   logLogin_(ctx, next, "🔄 Chuyển đơn vị", "Từ: " + user.donVi + " (" + (LOAI_LABEL[userLoai_(user)] || "") + ")");
